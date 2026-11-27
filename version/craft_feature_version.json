@@ -1,0 +1,42 @@
+{
+  "_comment": "本文档用作版本升级使用。其中版本号由开发者手动维护。Agent 正常开发时忽略本文件。",
+  "prompt": "通过skill进行版本升级，升级以下几项：",
+  "features": [
+    {
+      "id": "runtime",
+      "displayName": "平台内置基础功能",
+      "currentVersion": "1.1.0",
+      "oldestCompatibleVersion": "0.0.0"
+    },
+    {
+      "id": "uieditor",
+      "displayName": "界面编辑器",
+      "currentVersion": "1.0.0",
+      "oldestCompatibleVersion": "0.0.0"
+    },
+    {
+      "id": "sceneeditor",
+      "displayName": "场景编辑器",
+      "currentVersion": "1.0.0",
+      "oldestCompatibleVersion": "0.0.0"
+    },
+    {
+      "id": "multiplayer",
+      "displayName": "多人联机",
+      "currentVersion": "1.1.0",
+      "oldestCompatibleVersion": "1.1.0"
+    },
+    {
+      "id": "cloudsave",
+      "displayName": "云存档",
+      "currentVersion": "1.0.0",
+      "oldestCompatibleVersion": "0.0.0"
+    },
+    {
+      "id": "leaderboard",
+      "displayName": "云排名",
+      "currentVersion": "1.0.0",
+      "oldestCompatibleVersion": "0.0.0"
+    }
+  ]
+}

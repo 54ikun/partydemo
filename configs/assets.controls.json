@@ -1,0 +1,9 @@
+{
+  "characterBase": {
+    "title": "characterBase",
+    "tab": "游戏资源",
+    "group": "骨骼模型",
+    "type": "resource",
+    "asset_type": "SkeletalMesh"
+  }
+}

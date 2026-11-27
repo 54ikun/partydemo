@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "factionSets": {
+    "party8": {
+      "teams": [
+        {
+          "team": "pirates",
+          "minPlayers": 1,
+          "maxPlayers": 8,
+          "quantity": 1
+        }
+      ],
+      "teamOverall": {
+        "minTotalPlayers": 1,
+        "totalPlayers": 8
+      },
+      "desc": "海盗派对 1-8 人同房联机对战，首人可创建房间"
+    }
+  },
+  "gameModes": {
+    "party": {
+      "factionSet": "party8",
+      "roomType": "pummel"
+    }
+  }
+}
+

@@ -1,0 +1,259 @@
+/**
+ * 移动端虚拟控件样式。
+ * 落盘位置：`${CRAFT_PROJECT_DIR}/src/ui/touch-controls.css`（由 `src/style.css` 里 `@import` 或 main.ts 导入）
+ *
+ * 坐标口径：整棵控件树挂在 `#ui-stage` 的 hud 层里，因此**所有尺寸都是设计像素**，
+ * 缩放由 stage 的 `transform: scale()` 统一承担（见 resolution-adaptation skill）。
+ * 唯一例外是 `.touch-stick__base` 的落点：它由 JS 按手指位置写入 left/top（同样换算成了设计像素）。
+ *
+ * 三条不能改的性质：
+ *   1. 容器 `pointer-events: none`，只有可操作元素是 auto —— 否则会挡住 3D 场景的指针事件；
+ *   2. 可操作元素必须 `touch-action: none` —— 否则浏览器会把拖动解释成滚动/缩放，`pointermove` 会被中断；
+ *   3. 动作按钮必须在 DOM 顺序上晚于 `.touch-look-zone` —— 同 z-index 下后插入者优先命中，
+ *      这就是「button > joystick > look」仲裁在 DOM 上的实现。
+ */
+
+#touch-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+
+  /**
+   * ── 控件皮肤（美术切图）──
+   * 图来自 craft CDN 上的 UE 资产，与 runtime `resolveAssetUrl` 同一套路径口径
+   * （`/Game/...` → `https://file.craft.qq.com/Game/...`）。
+   *
+   * URL 里**直接写中文路径**：浏览器会自动 encodeURI，实测与手写 `%XX` 编码版
+   * 归一化成同一个请求（只发一次网络请求），所以不必牺牲可读性去写一长串转义。
+   *
+   * **想换皮肤只改这些变量，不要动下面的控件规则。** 设为 `none` 即回到纯 CSS 外观。
+   * 每个用到它们的规则都在图层**后面**留了一层渐变兜底（见下），因此离线 / CDN 故障时
+   * 控件会退回朴素圆环，而不是变成一团看不见的透明区域。
+   */
+  --touch-stick-base-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆04背景.png');
+  --touch-stick-thumb-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆04.png');
+  --touch-stick-thumb-active-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆05.png');
+  --touch-stick-deadzone-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆06.png');
+  /* 方向扇两种分档粒度。两张切图都**默认指向右（0°）**，由 JS 用 rotate 转到目标档位 */
+  --touch-stick-dir-quarter-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆方向01.png');
+  --touch-stick-dir-eighth-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆方向02.png');
+  --touch-btn-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/技能背景02.png');
+  --touch-btn-pressed-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/技能背景03.png');
+  --touch-btn-latched-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/蓝色摇杆技能01.png');
+}
+
+/* 视角滑动的原始起手区域是右半屏。宿主遮挡在 pointerdown 认领触点前按矩形判定，
+   见 references/input-config.md；横屏右上角被挡时保持这里的 top 和 height。 */
+.touch-look-zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 50%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* 摇杆的原始起手区域是左侧 50% 宽、下方 65% 高，可视底盘跟随手指落点。
+   宿主遮挡仅排除相交的起点。左上角与此区域不相交时，保持整个原始区域。 */
+.touch-stick-zone {
+  position: absolute;
+  top: 35%;
+  left: 0;
+  width: 50%;
+  height: 65%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-stick__base {
+  position: absolute;
+  pointer-events: none; /* 装饰超出触发区时不扩大命中范围 */
+  /**
+   * 落点兜底。正常情况下 JS 在 pointerdown 时写内联 left/top（内联优先级更高，
+   * 这两行会被覆盖）；这里保证**万一没写**时底盘落在摇杆区中心，而不是左上角 ——
+   * `absolute` 元素缺 left/top 会退化为静态位置 (0,0)，叠加下面的
+   * `translate(-50%, -50%)` 后整个底盘只露出右下 1/4，看起来像「摇杆卡在角上」。
+   */
+  left: 50%;
+  top: 50%;
+  /* 尺寸由 JS 按配置的 radius 写入内联样式（设计像素） */
+  border-radius: 50%;
+  /**
+   * 图层在前、渐变兜底在后。**不要再加 `border`** —— 切图自带描边，会叠成双层圆环；
+   * 兜底渐变自己画了一圈亮边（62%~78% 那一段），所以图缺失时轮廓依然可辨。
+   */
+  background:
+    var(--touch-stick-base-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(255, 255, 255, 0.1) 0 62%,
+      rgba(255, 255, 255, 0.26) 64% 78%,
+      rgba(255, 255, 255, 0.06) 80%
+    );
+  box-sizing: border-box;
+  /* 落点是中心点：JS 写 left/top，这里把它拉回中心并承担缩放外的位移 */
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__base.is-active {
+  opacity: 1;
+}
+
+.touch-stick__thumb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* 尺寸由 JS 按 radius 写入；**transform 由 JS 独占**（居中 + 摇杆位移写在同一个值里），
+     不要在这里写 transform，否则会被 JS 覆盖或与之打架 */
+  border-radius: 50%;
+  background:
+    var(--touch-stick-thumb-image, none) center / 100% 100% no-repeat,
+    rgba(255, 255, 255, 0.42);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+/**
+ * 方向分档扇形。两张切图默认指向右（0°），**旋转角由 JS 写内联 transform**
+ * （`translate(-50%,-50%) rotate(Ndeg)`），所以这里不能再写 transform —— 会被覆盖。
+ * 尺寸也由 JS 按底盘直径 × (359/311) 写内联：切图比底盘大一圈，尖角要探出底盘边缘。
+ *
+ * 它和死区环都是**装饰层**：`pointer-events: none` 必须保留，
+ * 否则会挡在摇杆区上方吃掉触点（它比底盘还大，影响面不小）。
+ */
+.touch-stick__dir {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /**
+   * 初始居中。**这一行不能省** —— JS 只在「越过死区」时才写内联 transform，
+   * 在那之前元素没有 transform，`left/top: 50%` 会让它以**左上角**对齐底盘中心，
+   * 整个扇形偏到右下方、跑出底盘外。内联样式优先级更高，所以 JS 写的 rotate 会覆盖本行。
+   */
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  /* 未越过死区时是「未激活」的暗态，设计稿里它一直可见、只是很淡 */
+  opacity: 0.35;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__dir.is-quarter {
+  background-image: var(--touch-stick-dir-quarter-image, none);
+}
+
+.touch-stick__dir.is-eighth {
+  background-image: var(--touch-stick-dir-eighth-image, none);
+}
+
+/* 越过死区后亮起。只调 opacity，不换图 —— 亮暗是同一张图的两个强度 */
+.touch-stick__dir.is-active {
+  opacity: 1;
+}
+
+/**
+ * 死区圆环。**手指越过死区后才出现**（`.is-visible` 由 JS 按 `x/y !== 0` 切），
+ * 直径 = 底盘直径 × deadZone，由 JS 写内联，所以这里不写尺寸。
+ */
+.touch-stick__deadzone {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border-radius: 50%;
+  background:
+    var(--touch-stick-deadzone-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, transparent 0 62%, rgba(255, 255, 255, 0.3) 66% 86%, transparent 88%);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__deadzone.is-visible {
+  opacity: 1;
+}
+
+/**
+ * 摇杆头的激活态。`.is-active` 由 JS 加在**底盘**上（`base.classList.toggle`），
+ * 所以这里走后代选择器拿到 thumb —— 不需要 JS 再给 thumb 单独加 class。
+ */
+.touch-stick__base.is-active .touch-stick__thumb {
+  background:
+    var(--touch-stick-thumb-active-image, none) center / 100% 100% no-repeat,
+    rgba(255, 255, 255, 0.68);
+}
+
+/* ── 动作按钮：必须在 .touch-look-zone 之后插入（DOM 顺序 = 命中优先级） ── */
+.touch-btn {
+  /* left/top 或 right/bottom 与尺寸由 JS 按配置写入内联样式 */
+  border-radius: 50%;
+  /* 同底盘：切图自带描边，不再加 border；兜底渐变自己画环 */
+  border: none;
+  background:
+    var(--touch-btn-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(24, 32, 48, 0.5) 0 68%,
+      rgba(255, 255, 255, 0.35) 70% 84%,
+      rgba(24, 32, 48, 0.3) 86%
+    );
+  color: #f2f7ff;
+  font-family: var(--ui-font-family, system-ui, sans-serif);
+  font-size: 28px; /* 示例值，按实际可读性调整 */
+  line-height: 1;
+  padding: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.06s ease-out, background-color 0.06s ease-out;
+}
+
+/**
+ * 按压态。**兜底色必须与切图同色系（中性灰）**：按压切图本身是半透明的，
+ * 下面那层会透上来 —— 早先这里写蓝色，结果「灰色填充」的按压态在屏上变成纯蓝，
+ * 与设计稿不符。蓝色只保留给 `.is-latched`（锁存切图本身就是蓝色实心）。
+ */
+.touch-btn.is-pressed {
+  transform: scale(0.92);
+  background:
+    var(--touch-btn-pressed-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, rgba(126, 138, 156, 0.62) 0 84%, rgba(255, 255, 255, 0.7) 86%);
+}
+
+/**
+ * `mode: 'toggle'` 的按钮（瞄准镜、静步…）。JS 在建按钮时加 `.is-toggle`，
+ * 锁存开关时切 `.is-latched`。
+ *
+ * **`.is-latched` 必须写在 `.is-pressed` 之后** —— 两者特异度相同，靠顺序决定谁赢。
+ * 放到前面的话「锁存已开但手指还按着」会显示成普通按下态，玩家无法从按钮上看出瞄准是否生效。
+ * 亮起表示**锁存开启**，与手指是否还按着无关，所以是独立的 class 而不是复用 `.is-pressed`。
+ */
+.touch-btn.is-latched {
+  background:
+    var(--touch-btn-latched-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, rgba(74, 163, 255, 0.78) 0 84%, #d7ecff 86%);
+  box-shadow: 0 0 0 3px rgba(74, 163, 255, 0.3);
+}
+
+/**
+ * 上下文交互按钮（靠近才出现的「开门 / 拾取 / 对话」）的隐藏态。
+ * 由 `input.setActionButtonVisible(action, false)` 切换，或配置里写 `"hidden": true` 作为初始态。
+ *
+ * **必须是 `display: none` 而不是 `opacity: 0` / `visibility: hidden`**：
+ * 后两者仍然参与命中测试（`opacity: 0`）或仍占位，会在「看不见的地方」吃掉触点。
+ *
+ * 写在最后：它要盖过 `.is-pressed` / `.is-latched`，隐藏就是彻底不显示。
+ */
+.touch-btn.is-hidden {
+  display: none;
+}
+
+/* 打开模态面板 / 暂停时由 input.setControlsVisible(false) 整体隐藏（操作的是 #touch-controls
+   根节点），与上面这条单按钮显隐互不干扰 —— 恢复控件不会把上下文按钮一起放出来 */

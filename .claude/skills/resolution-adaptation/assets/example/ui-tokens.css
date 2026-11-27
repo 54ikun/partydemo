@@ -1,0 +1,188 @@
+/**
+ * 适配相关的 CSS 基线 + 设计令牌。
+ * 落盘位置：`${CRAFT_PROJECT_DIR}/src/style.css`（追加到模板已有规则之后）。
+ *
+ * 分工：
+ *   - `src/style.css`：页面骨架 + `--ui-*` 令牌 + 通用工具类（本文件）；
+ *   - `src/ui/ui.css`：业务界面的业务 class（只追加，不重复定义本文件的通用类）。
+ *
+ * 单位口径：本文件里所有数字都是**设计像素**。实际显示尺寸 = 设计像素 ×
+ * `#ui-stage` 的 `transform: scale()`（= viewport 短边 / 1080），业务不需要自己换算。
+ */
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+/* 容器必须是定位上下文：canvas 与 #ui-root 都以它为基准铺满 */
+#game {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+#game > canvas {
+  display: block;
+}
+
+/* ─────────────── 适配层骨架（尺寸/transform 由 src/display/ui-stage.ts 接管） ─────────────── */
+
+#ui-root,
+#ui-stage {
+  /* 仅兜底声明；实际值来自 runtime 的内联样式与 ui-stage.ts 的逐次同步 */
+  pointer-events: none;
+}
+
+/*
+ * 禁止给 #ui-stage 写 transform（含 transition / animation 里的 transform）：
+ * 它的 transform 是「居中 + 缩放」的唯一承载，被覆盖后整层 UI 会偏移或失去缩放。
+ * 需要整体位移/抖动的动效作用在业务根节点上。
+ */
+#ui-stage {
+  /* 视觉自检与截图锚点，勿改 */
+  isolation: isolate;
+}
+
+/* ─────────────── 设计令牌 ─────────────── */
+
+:root {
+  /* 色板 */
+  --ui-primary: #4aa3ff;
+  --ui-primary-strong: #2f7fe0;
+  --ui-accent: #ffc247;
+  --ui-danger: #ff5a5a;
+  --ui-success: #48d597;
+  --ui-text: #f2f7ff;
+  --ui-text-dim: #c3cede;
+  --ui-text-dark: #1b2230;
+  --ui-panel-bg: rgba(16, 22, 34, 0.82);
+  --ui-panel-border: rgba(255, 255, 255, 0.16);
+  --ui-scrim: rgba(0, 0, 0, 0.55);
+
+  /* 默认字号示例，业务按实际可读性调整 */
+  --ui-font-xl: 64px;
+  --ui-font-lg: 44px;
+  --ui-font-md: 32px;
+  --ui-font-sm: 24px;
+
+  /* 间距 */
+  --ui-gap-xs: 8px;
+  --ui-gap-sm: 16px;
+  --ui-gap-md: 28px;
+  --ui-gap-lg: 48px;
+
+  /* 圆角与阴影 */
+  --ui-radius-sm: 8px;
+  --ui-radius-md: 16px;
+  --ui-radius-lg: 28px;
+  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --ui-shadow-text: 0 2px 6px rgba(0, 0, 0, 0.75);
+
+  /* 贴边控件的最小留白，替代「贴 0」 */
+  --ui-page-margin: 32px;
+
+  --ui-font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+/* ─────────────── 通用工具类（业务 class 不要重复定义这些） ─────────────── */
+
+.ui-layer {
+  /* runtime 已给层容器 absolute inset:0；这里只补充字体基线 */
+  font-family: var(--ui-font-family);
+  color: var(--ui-text);
+  line-height: 1.25;
+}
+
+.ui-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ui-gap-sm);
+}
+
+.ui-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-sm);
+}
+
+.ui-center {
+  justify-content: center;
+}
+
+.ui-between {
+  justify-content: space-between;
+}
+
+.ui-grow {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* 全屏层：铺满逻辑区域并居中。内层高度由内容撑开，不要写 height */
+.ui-modal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.ui-panel {
+  background: var(--ui-panel-bg);
+  border: 2px solid var(--ui-panel-border);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-md);
+  padding: var(--ui-gap-md);
+  box-sizing: border-box;
+}
+
+.ui-btn {
+  font: inherit;
+  color: var(--ui-text);
+  background: var(--ui-primary);
+  border: none;
+  border-radius: var(--ui-radius-sm);
+  padding: var(--ui-gap-xs) var(--ui-gap-md);
+  min-height: 80px;
+  min-width: 160px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.ui-btn:active {
+  transform: translateY(2px);
+}
+
+.ui-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─────────────── 方向与平台钩子（由 ui-stage.ts / 输入层写入） ─────────────── */
+
+/*
+ * CSS 方向重排示例；业务坐标更新沿现有 resize 链处理。
+ * 属性值由每次 resize 实测写入，转屏实时翻转。
+ */
+#ui-stage[data-orientation='portrait'] .hud-topbar {
+  /* 竖屏：长边是高，横向空间只有 1080，顶部栏改为两行 */
+  flex-direction: column;
+}
+
+#ui-stage[data-orientation='landscape'] .hud-topbar {
+  flex-direction: row;
+}
+
+/* 平台分支同理：纯样式差异走 CSS，功能差异走输入层的语义接口 */
+#game[data-platform='mobile'] .hud-hint {
+  display: none;
+}

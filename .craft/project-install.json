@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "package_name": "@craft_eco/craft-mcp",
+  "minimum_mcp_version": "0.1.34",
+  "registry": "https://registry.npmjs.org/",
+  "channel": "stable",
+  "platform": "https://craft.qq.com",
+  "engine": "js3d"
+}

@@ -1,0 +1,14 @@
+{
+  "run:complete": [
+    {
+      "name": "export-config",
+      "when": "workspace-changed",
+      "command": [
+        "node",
+        "${CONTEXT_DIR}/skills/export-config/scripts/export-config.mjs"
+      ],
+      "cwd": "workspace",
+      "timeoutMs": 300000
+    }
+  ]
+}

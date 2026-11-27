@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "engine": "js3d",
+  "host": "workbuddy",
+  "skills": [
+    {
+      "id": "workbuddy:js3d:asset-usage-audit",
+      "name": "asset-usage-audit",
+      "description": "Craft WorkBuddy 项目专用；检查 3D / Three.js 工程资源槽、引用关系、模型与动画负担；资源接线排错或清理分析时使用。",
+      "entrypoint": "skills/asset-usage-audit/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:export-config",
+      "name": "export-config",
+      "description": "Craft WorkBuddy 项目专用；导出当前 3D / Three.js 工程的资源与可调参数配置；新增资源槽、修改配置、构建或上传前排查时使用。",
+      "entrypoint": "skills/export-config/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:game-art-style",
+      "name": "game-art-style",
+      "description": "为 JS3D 选择并直接实施画面与 UI 风格。支持首轮及生成后采用用户提供的美术 skill 文档；无用户来源时匹配八种内置风格。普通逻辑修复和资源回调不自行重选风格。",
+      "entrypoint": "skills/game-art-style/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:mobile-adaptation",
+      "name": "mobile-adaptation",
+      "description": "用户要求手机或触屏支持，或维护已有移动端操作时使用。按需接入触控、摇杆、按钮与视角输入；普通桌面生成不自动启用。",
+      "entrypoint": "skills/mobile-adaptation/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:mobile-compat-qa",
+      "name": "mobile-compat-qa",
+      "description": "根据 JS/JS3D 游戏的移动端 QA 报告或具体机型故障定位并修复遮挡、超框、触控失效、音频、暂停恢复、卡顿和启动黑白屏及回归问题。 复用现有屏幕与输入适配机制；普通新游戏制作不因此启动完整兼容性审计。",
+      "entrypoint": "skills/mobile-compat-qa/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:performance-audit",
+      "name": "performance-audit",
+      "description": "Craft WorkBuddy 项目专用；对 3D / Three.js 工程做静态性能扫描与热点定位；分析帧循环、资源分配或性能问题时使用。",
+      "entrypoint": "skills/performance-audit/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:platform-services",
+      "name": "platform-services",
+      "description": "用户要求排行榜、排名、存档、保存进度、跨设备同步或多人联机时使用，按引擎入口的平台能力规则选择并接入 Craft 服务。只安装本次所需模块，身份为云服务依赖。",
+      "entrypoint": "skills/platform-services/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:resolution-adaptation",
+      "name": "resolution-adaptation",
+      "description": "屏幕分辨率、宽高比与横竖屏适配。用于调整尺寸模型、画面与 UI 分层、相机取景及设备安全区；不规定控件样式或具体布局写法。",
+      "entrypoint": "skills/resolution-adaptation/SKILL.md"
+    },
+    {
+      "id": "workbuddy:js3d:visual-qa",
+      "name": "visual-qa",
+      "description": "Craft WorkBuddy 项目专用；验收 3D / Three.js 游戏的真实输入、玩法闭环与截图；在交付预览或验证修复时使用。",
+      "entrypoint": "skills/visual-qa/SKILL.md"
+    }
+  ]
+}

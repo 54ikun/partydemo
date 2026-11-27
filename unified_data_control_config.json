@@ -1,0 +1,206 @@
+[
+  {
+    "schema": "assets.characterBase",
+    "enabled": true,
+    "title": "characterBase",
+    "description": "",
+    "locator": {
+      "tab": "游戏资源",
+      "group": "骨骼模型",
+      "priority": 0
+    },
+    "control": {
+      "type": "resource",
+      "default": "Game/资产/相关资产/通用/骨骼模型/标准人形/基础模型.glb",
+      "asset_type": "SkeletalMesh",
+      "origin": "Game/资产/相关资产/通用/骨骼模型/标准人形/基础模型.glb",
+      "value": "Game/资产/相关资产/通用/骨骼模型/标准人形/基础模型.glb"
+    }
+  },
+  {
+    "schema": "game.background",
+    "enabled": true,
+    "title": "天空背景颜色",
+    "description": "",
+    "locator": {
+      "tab": "场景",
+      "group": "画面",
+      "priority": 0
+    },
+    "control": {
+      "type": "color",
+      "default": "#c99a6e",
+      "alpha": false,
+      "origin": "#c99a6e",
+      "value": "#c99a6e"
+    }
+  },
+  {
+    "schema": "game.maxHp",
+    "enabled": true,
+    "title": "角色最大生命值",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "基础数值",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 30,
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "",
+      "origin": 30,
+      "value": 30
+    }
+  },
+  {
+    "schema": "game.startKeys",
+    "enabled": true,
+    "title": "开局初始钥匙",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "基础数值",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 35,
+      "min": 0,
+      "max": 150,
+      "step": 5,
+      "unit": "",
+      "origin": 35,
+      "value": 35
+    }
+  },
+  {
+    "schema": "game.chestKeyCost",
+    "enabled": true,
+    "title": "开宝箱所需钥匙",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "基础数值",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 40,
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "",
+      "origin": 40,
+      "value": 40
+    }
+  },
+  {
+    "schema": "game.minDice",
+    "enabled": true,
+    "title": "骰子最小点数",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "骰子与节奏",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 2,
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "unit": "",
+      "origin": 2,
+      "value": 2
+    }
+  },
+  {
+    "schema": "game.maxDice",
+    "enabled": true,
+    "title": "骰子最大点数",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "骰子与节奏",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 8,
+      "min": 4,
+      "max": 16,
+      "step": 1,
+      "unit": "",
+      "origin": 8,
+      "value": 8
+    }
+  },
+  {
+    "schema": "game.defaultRounds",
+    "enabled": true,
+    "title": "默认派对回合数",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "骰子与节奏",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "unit": "",
+      "origin": 5,
+      "value": 5
+    }
+  },
+  {
+    "schema": "game.defaultTargetGoblets",
+    "enabled": true,
+    "title": "获胜目标圣杯数",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "骰子与节奏",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 3,
+      "min": 1,
+      "max": 7,
+      "step": 1,
+      "unit": "",
+      "origin": 3,
+      "value": 3
+    }
+  },
+  {
+    "schema": "game.weaponCacheRespawnTurns",
+    "enabled": true,
+    "title": "武器补给箱刷新回合",
+    "description": "",
+    "locator": {
+      "tab": "棋盘规则",
+      "group": "机关频率",
+      "priority": 0
+    },
+    "control": {
+      "type": "num_slider",
+      "default": 3,
+      "min": 1,
+      "max": 8,
+      "step": 1,
+      "unit": "",
+      "origin": 3,
+      "value": 3
+    }
+  }
+]

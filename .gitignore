@@ -1,0 +1,28 @@
+# Dependencies and Vite output
+node_modules/
+/dist/
+/coverage/
+*.tsbuildinfo
+*.log
+
+# Developer-local files and credentials
+.env
+.env.*
+!.env.example
+!.env.template
+.npmrc
+.netrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.local
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Craft-generated previews and local context transactions
+/.craft/art-previews/
+/.craft/context-backups/
+/.craft/context-staging/
+/.craft/context-transactions/

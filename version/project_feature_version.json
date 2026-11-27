@@ -1,0 +1,11 @@
+{
+  "_comment": "本文档用作版本升级使用，触发相关skill时更新，Agent正常开发时忽略本文件",
+  "features": [
+    {
+      "id": "runtime",
+      "displayName": "平台内置基础功能",
+      "currentVersion": "1.1.0",
+      "oldestCompatibleVersion": "0.0.0"
+    }
+  ]
+}

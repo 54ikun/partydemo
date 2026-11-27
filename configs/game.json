@@ -1,0 +1,11 @@
+{
+  "background": "#c99a6e",
+  "maxHp": 30,
+  "startKeys": 35,
+  "chestKeyCost": 40,
+  "minDice": 2,
+  "maxDice": 8,
+  "defaultRounds": 5,
+  "defaultTargetGoblets": 3,
+  "weaponCacheRespawnTurns": 3
+}

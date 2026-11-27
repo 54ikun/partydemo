@@ -1,0 +1,123 @@
+{
+  "schema": 5,
+  "policy": "follow-installed",
+  "engine": "js3d",
+  "compatibility": {
+    "runtime_version": "1.1.0",
+    "dependency": "three",
+    "dependency_version": "0.185.1",
+    "template_digest": "807f3f225170fa074013ea04c8fce09b1acf74646eb000bc34ea2e7c370c010e"
+  },
+  "contexts": {
+    "claude": {
+      "bundle_id": "3827cd4dc96e5206ab307fb2d9a6bbe2eeda6466bd60148b548d2336a8832b99",
+      "source_revision": "sha256:6d2cb3085a45633e2f0f197d7706ba057c5db98cffcfc9d1c981b9a0971a4836",
+      "version": "1.0.17",
+      "path": ".claude"
+    },
+    "codebuddy": {
+      "bundle_id": "2964b1bc2f56094400c5175fb0f529fb48596adb273418eda7ccd3673a8e0f3d",
+      "source_revision": "sha256:4eee71e0e9f2f92ccb18b9b57395409894ac7de654dd939d8817e23f695a5879",
+      "version": "1.4.19",
+      "path": ".codebuddy"
+    },
+    "codex": {
+      "bundle_id": "6f5c79fd579620a8eb06abef2ba63ee589ea4329489ce00941b701bf65ab4646",
+      "source_revision": "sha256:8ab48ae6e0b66df83068f2105b087cf7422afdbcdf281e0e7e90dc4c090aea92",
+      "version": "1.4.20",
+      "path": ".agents"
+    },
+    "comate": {
+      "bundle_id": "0ab47982b5901d759d51c0e8bc1df90a3eff962152d82ccfe23ff304362ce0e8",
+      "source_revision": "sha256:2b80443ede18ed64bb90f12a9da8401d6274ff47f08957422b190e653009125a",
+      "version": "1.0.10",
+      "path": ".comate"
+    },
+    "cursor": {
+      "bundle_id": "9f4aa8e2c7cc6d8e4e629c46438d527a1f93a8ac929b0958ab63662d09decad6",
+      "source_revision": "sha256:50ab1195de9ddfe3797280a366834519b7108a775de29a31d2b69f6cd8a84ed3",
+      "version": "1.4.19",
+      "path": ".cursor"
+    },
+    "dsh": {
+      "bundle_id": "aa831a9e9444e2f8cfdaa9e772c12e75fe1e9ccb5fd8239c53e0e2ff029ba3d9",
+      "source_revision": "sha256:b9fa61894c39b0d3896534ec90f58dbe3675d82a2c93b4195962875ce666e8fb",
+      "version": "1.0.17",
+      "path": ".dsh"
+    },
+    "kimi": {
+      "bundle_id": "ec3d677d77185466123b81aa4a6e1c546f428d350a478136e1bc4928e7fa373f",
+      "source_revision": "sha256:96444e7fe25278a143ee1f9e9865ce462b33e244fa05c5bd3b488ef3f97a8160",
+      "version": "1.0.17",
+      "path": ".kimi-code"
+    },
+    "opencode": {
+      "bundle_id": "23362a7e80b044267a7ddc45a0cae26d5d2499599d5ac3d498a0a2b4e42c3a63",
+      "source_revision": "sha256:7e873415fbbe539aef594f865d29991e63c1c2deabbc43a5484c0e7ac45c9aaf",
+      "version": "1.0.10",
+      "path": ".opencode"
+    },
+    "qoder": {
+      "bundle_id": "bdddf97481d5716faf3ab485aa2abb7ea652152a376fa773e7bd6b73b081d23d",
+      "source_revision": "sha256:ae8c98a445f7ab44035b1344fe84e72276a21434b55018ecbcbebd61ab719dd3",
+      "version": "1.0.10",
+      "path": ".qoder"
+    },
+    "qoder-cn": {
+      "bundle_id": "2823b64703e2c9a9fc17001dd055a5172326433a71996c31217d00edafba24c3",
+      "source_revision": "sha256:3868dea77b73170a88cfef1490b690eff16d9fbf2394e3fb344152e97dafda86",
+      "version": "1.0.10",
+      "path": ".qoder-cn"
+    },
+    "qwen": {
+      "bundle_id": "7862f382a12a0a3632fc2b4fb291bd1305f93c56922c16390996b3fac3dbc191",
+      "source_revision": "sha256:f00f8841f5e77df596de87ffabc5017eea6a35d798eb755c7a3de912b3c5782c",
+      "version": "1.0.10",
+      "path": ".qwen"
+    },
+    "trae": {
+      "bundle_id": "99ad180513aea0850900f4b17a9fe8ee057caf9638b7815342af037582d34927",
+      "source_revision": "sha256:1c27fdc7026aec5f577ae62be1ab0f138de0753daf94e9f1b7e27dd7868c4186",
+      "version": "1.0.10",
+      "path": ".trae"
+    },
+    "workbuddy": {
+      "bundle_id": "29ce71ece4453d32b025e9c6ae47ea0213d0164bbd669e36f022d9ec0e6f2d4b",
+      "source_revision": "sha256:3a05e3f6c861a7190c675110a63a4fc7f03c393ef3523cc25cebc9c281eb9539",
+      "version": "1.4.22",
+      "path": ".workbuddy"
+    },
+    "zcode": {
+      "bundle_id": "b143cda47f2ca3435c5ea4341ec2f57e4d4981ff52a548226ec95829084708be",
+      "source_revision": "sha256:b75d257f2d732adb2221aa488d0030d63c6e032436401e70a16dee4cc274a9e4",
+      "version": "1.0.17",
+      "path": ".zcode"
+    }
+  },
+  "active_hosts": {
+    ".claude": "claude",
+    ".codebuddy": "codebuddy",
+    ".agents": "codex",
+    ".comate": "comate",
+    ".cursor": "cursor",
+    ".dsh": "dsh",
+    ".kimi-code": "kimi",
+    ".opencode": "opencode",
+    ".qoder": "qoder",
+    ".qoder-cn": "qoder-cn",
+    ".qwen": "qwen",
+    ".trae": "trae",
+    ".workbuddy": "workbuddy",
+    ".zcode": "zcode"
+  },
+  "art_previews": [
+    "cartoon-3f9e1acaf11be3a7ffdaac90802f591a9563724e742cc5891284ef1ee8b67ee9.webp",
+    "comic-77969cf47f2600424b5c64ef20930ba7b7081df3a5640608855913bbb99cea63.webp",
+    "cozy-e5fcba518afcf147c289b58b94a3532b30d96ab48418cc95efc1f28e9f80a90c.webp",
+    "cyber-8e6934fed1a42ed08838ac8bfaaf8f1d9b10c29c23c5843895c0791412ad3d2b.webp",
+    "horror-041ee4c51839b38a71517a4608d94fa64b860cd9d8500e5c6fa983bd00a0e7c7.webp",
+    "lowpoly-206f350338c6c1a890981e2e35ee9bc600951701d01f2e823a259c5b5c241a08.webp",
+    "paper-98dff3c4d5d493730af33e38777721c8a6c46c222e8f4d9f3b3c6f0f36fe19d1.webp",
+    "voxel-2bbe76b02f1f69059ab676eb6e2f89d0a25dd405dcab80acfc2d96f4e483098d.webp"
+  ]
+}

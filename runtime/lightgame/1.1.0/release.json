@@ -1,0 +1,24 @@
+{
+  "version": "1.1.0",
+  "files": {
+    "platform/identity/qq-ai-game-sdk.min.js": "2a2ad154f1f300f188e202100d35d866e81cba0ff603cb9abea8ab1b4f2b909a",
+    "platform/identity/qq-session.mjs": "6a2716cdb7393cac0b0b231bf1b5f9886e2c876917c7af17913c57a683df2a8a",
+    "platform/identity/shared.mjs": "58855d261455d390e66b8dbfccd6384a3daddcf77615490c744014c695e611b3",
+    "platform/platform-capture-video.mjs": "5137bfd403c8500e1e5b5305ac7f3ca55ee68daaade624333a7c85786077713d",
+    "platform/platform-service.d.mts": "1215d08eaa70c412628e6d160e10f3d1b211be8ff66da5d312684d6fe6905f11",
+    "platform/platform-service.mjs": "4c80bd843775d687d6015dcde78c3ea2a354923860d1c5d443a6035fcfce5653",
+    "platform/platform.d.mts": "d3a4542667006d41bc6d7f96ba3d662757b20a89f54f3f341459d89bc4b5194d",
+    "platform/platform.mjs": "3cf41a5f98b43bd58bc6d3c16ee8375496aea6bf1b588fca9c369c88cbc96a78",
+    "tooling/cli.mjs": "ff2a614679a8b2fc3847efe6d0d7194e8c87d8100eaff6b9168e4e3d050465c0",
+    "tooling/project.d.mts": "d8272a81789094fed7090ae0cd07f597f62b2dca16834fd6b6e9ccea81968ec8",
+    "tooling/project.mjs": "d1600f6a294fe0399d9d45d20cffb7416318b2bbff497c08142ce1a568c59db2",
+    "tooling/vite.d.mts": "667e46bd016ef8ba368e53564b49b3fd571786c1672b3dbb14dc24833e0c293c",
+    "tooling/vite.mjs": "58edccd64f94c442a313ce51f0698c081fa829ce18ed3173a6694c2a8619cd65",
+    "tools/assets.d.mts": "50111c87e3c639383df7900c88540e91b564e560c4411b9d0292712de3712628",
+    "tools/assets.mjs": "2f49509e8ea4414be53e4103668b34d14f189e11b011a804e75dc8f323cdd8c4",
+    "tools/astc.d.mts": "24416261df0bbfc9a22ec010eb6857bea6ee39703e6e62caf183c2adbe45cd86",
+    "tools/astc.mjs": "f95d04d42d7dc4d838ef1ca785f116901219f6bbd9e14a762d81b0c494091720",
+    "tools/glb.d.mts": "9c221722bb9464da819d0967774e0bea2dd5d1520fad2c11532f0c71939fec47",
+    "tools/glb.mjs": "4e4386543ca125b78b63ec0bb0bea667d08428edcfa16ea6e07a110b61642b47"
+  }
+}
