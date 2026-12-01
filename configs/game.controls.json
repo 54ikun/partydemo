@@ -1,0 +1,71 @@
+{
+  "background": {
+    "tab": "场景",
+    "group": "画面",
+    "title": "天空背景颜色"
+  },
+  "maxHp": {
+    "tab": "棋盘规则",
+    "group": "基础数值",
+    "title": "角色最大生命值",
+    "min": 10,
+    "max": 100,
+    "step": 5
+  },
+  "startKeys": {
+    "tab": "棋盘规则",
+    "group": "基础数值",
+    "title": "开局初始钥匙",
+    "min": 0,
+    "max": 150,
+    "step": 5
+  },
+  "chestKeyCost": {
+    "tab": "棋盘规则",
+    "group": "基础数值",
+    "title": "开宝箱所需钥匙",
+    "min": 10,
+    "max": 100,
+    "step": 5
+  },
+  "minDice": {
+    "tab": "棋盘规则",
+    "group": "骰子与节奏",
+    "title": "骰子最小点数",
+    "min": 1,
+    "max": 6,
+    "step": 1
+  },
+  "maxDice": {
+    "tab": "棋盘规则",
+    "group": "骰子与节奏",
+    "title": "骰子最大点数",
+    "min": 4,
+    "max": 16,
+    "step": 1
+  },
+  "defaultRounds": {
+    "tab": "棋盘规则",
+    "group": "骰子与节奏",
+    "title": "默认派对回合数",
+    "min": 1,
+    "max": 20,
+    "step": 1
+  },
+  "defaultTargetGoblets": {
+    "tab": "棋盘规则",
+    "group": "骰子与节奏",
+    "title": "获胜目标圣杯数",
+    "min": 1,
+    "max": 7,
+    "step": 1
+  },
+  "weaponCacheRespawnTurns": {
+    "tab": "棋盘规则",
+    "group": "机关频率",
+    "title": "武器补给箱刷新回合",
+    "min": 1,
+    "max": 8,
+    "step": 1
+  }
+}

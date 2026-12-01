@@ -1,0 +1,33 @@
+import { chromium } from 'playwright-core';
+import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+const artifacts = fileURLToPath(new URL('../test-results/', import.meta.url));
+await mkdir(artifacts, { recursive: true });
+const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
+const errors = [];
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+  await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5174');
+  await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
+  await page.screenshot({ path: artifacts + '/01-menu.png' });
+  await page.getByRole('button', { name: /单机.*进入本地大厅/ }).click();
+  await page.locator('[data-rule="maxPlayers"]').selectOption('4');
+  await page.locator('[data-rule="rounds"]').selectOption('1');
+  await page.locator('[data-pl="add"]').click();
+  await page.locator('[data-pl="add"]').click();
+  await page.locator('[data-pl="add"]').click();
+  await page.locator('[data-pl="ready"]').click();
+  await page.screenshot({ path: artifacts + '/02-lobby.png' });
+  await page.locator('[data-pl="start"]').click();
+  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn', { timeout: 60000 });
+  await page.screenshot({ path: artifacts + '/03-board.png' });
+  const before = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
+  await page.locator('canvas').first().click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.lastDiceValue > 0);
+  const after = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
+  console.log(JSON.stringify({ before: before.phase, after: after.phase, dice: after.lastDiceValue, players: after.players.length, errors }, null, 2));
+  if (errors.length) throw new Error(errors.join('\n'));
+} finally { await browser.close(); }

@@ -1,0 +1,14 @@
+{
+  "characterBase": "assets/character-base.glb",
+  "characterPirate": "",
+  "characterSailor": "",
+  "characterCaptain": "",
+  "characterRanger": "",
+  "animIdle": "",
+  "animWalk": "",
+  "animJump": "",
+  "propChest": "",
+  "propCannon": "",
+  "propHouse": "",
+  "propWeaponCache": ""
+}

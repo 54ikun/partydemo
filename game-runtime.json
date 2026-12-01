@@ -1,0 +1,7 @@
+{
+  "version": "1.1.0",
+  "root": "runtime/lightgame/1.1.0",
+  "cli": "tooling/cli.mjs",
+  "configs": "configs",
+  "cdnBase": "https://file.craft.qq.com"
+}

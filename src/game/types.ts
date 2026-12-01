@@ -1,0 +1,222 @@
+import type { PartyLook } from '../../ds/lobby-rules.mjs';
+
+export type GamePhase =
+  | 'loading'
+  | 'title'
+  | 'board_turn'
+  | 'minigame_intro'
+  | 'minigame_play'
+  | 'minigame_result'
+  | 'awards'
+  | 'podium';
+
+export type MainMenuView = 'home' | 'local_lobby' | 'singleplayer' | 'multiplayer' | 'model_lab' | 'rules';
+
+export type BoardTurnStep =
+  | 'pre_turn'
+  | 'action_choice'
+  | 'item_targeting'
+  | 'item_animating'
+  | 'rolling'
+  | 'moving'
+  | 'branch_choice'
+  | 'chest_choice'
+  | 'reaper_choice'
+  | 'resolving_tile'
+  | 'turn_end';
+
+export type BoardNodeType =
+  | 'start'
+  | 'key'
+  | 'heal'
+  | 'item'
+  | 'skull'
+  | 'event'
+  | 'reaper'
+  | 'graveyard';
+
+export type EdgeMoveType = 'walk' | 'bridge' | 'cannon';
+
+export interface BoardEdge {
+  to: number;
+  moveType: EdgeMoveType;
+  keyCost?: number;
+  label?: string;
+}
+
+export interface BoardNode {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  type: BoardNodeType;
+  island: 'main' | 'north' | 'east' | 'lagoon';
+  isWaterZone?: boolean;
+  pairedReaperId?: number;
+  canSpawnChest: boolean;
+  canSpawnWeaponCache: boolean;
+  edges: BoardEdge[];
+}
+
+export type ItemId =
+  | 'boxing_glove'
+  | 'health_kit'
+  | 'wrecking_ball'
+  | 'rocket_skewer'
+  | 'swap_portal'
+  | 'cactus_disguise'
+  | 'giga_laser'
+  | 'nuke_barrel';
+
+export type ItemTargeting = 'self' | 'select_enemy' | 'auto_path' | 'nearest_enemy';
+
+export interface ItemDefinition {
+  id: ItemId;
+  name: string;
+  shortDesc: string;
+  icon: string;
+  accentColor: string;
+  isSuper: boolean;
+  targeting: ItemTargeting;
+  allowsRollAfterUse: boolean;
+  minigameMinRank: number; // 1 = 仅第1名可得, 2 = 前2可得, 3 = 前3可得
+}
+
+export type ReaperStealMode = 'hp' | 'keys';
+
+export interface ReaperClaim {
+  ownerId: number;
+  mode: ReaperStealMode;
+}
+
+export interface PlayerTelemetry {
+  keysGained: number;
+  keysLost: number;
+  damageDealt: number;
+  damageReceived: number;
+  minigamesWon: number;
+  minigamesLost: number;
+}
+
+export type HatStyle = 'pirate' | 'sailor' | 'crown' | 'bandana';
+
+export interface PlayerState {
+  id: number;
+  name: string;
+  isHuman: boolean;
+  colorHex: string;
+  colorNum: number;
+  accentHex: string;
+  hat: HatStyle;
+  partyLook?: PartyLook;
+  hp: number;
+  maxHp: number;
+  keys: number;
+  goblets: number;
+  nodeId: number;
+  isSideSlot: boolean;
+  items: ItemId[];
+  hasCactus: boolean;
+  nukeTurns: number;
+  telemetry: PlayerTelemetry;
+}
+
+export interface DroppedKeyState {
+  id: number;
+  ownerId: number;
+  amount: number;
+  nodeId: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type MinigameId = 'cannon_circle' | 'breaking_blocks';
+
+export interface MinigameStanding {
+  playerId: number;
+  rank: number;
+  survivedSec: number;
+  eliminated: boolean;
+  keysAwarded: number;
+  itemAwarded: ItemId | null;
+}
+
+export interface AwardResult {
+  id: string;
+  title: string;
+  desc: string;
+  winnerIds: number[];
+  statValue: number;
+}
+
+export interface MatchPreset {
+  id: 'quick' | 'party' | 'classic';
+  label: string;
+  maxRounds: number;
+  targetGoblets: number;
+  desc: string;
+}
+
+export interface ChoiceOption {
+  id: string;
+  label: string;
+  sublabel?: string;
+  disabled?: boolean;
+  accent?: string;
+}
+
+export interface ActivePrompt {
+  kind: 'branch' | 'chest' | 'reaper' | 'target';
+  title: string;
+  subtitle: string;
+  options: ChoiceOption[];
+  itemId?: ItemId;
+}
+
+export interface GameSnapshot {
+  phase: GamePhase;
+  boardInitialized: boolean;
+  matchMode: 'board' | 'mini';
+  mapName: 'pirate' | 'wreck';
+  minigameLimit: number;
+  loading: { completed: number; total: number; label: string } | null;
+  menuView: MainMenuView;
+  modelPreviewActive: boolean;
+  turnStep: BoardTurnStep;
+  presetId: MatchPreset['id'];
+  round: number;
+  maxRounds: number;
+  targetGoblets: number;
+  activePlayerId: number;
+  humanPlayerId: number;
+  lastDiceValue: number;
+  remainingSteps: number;
+  chestNodeId: number;
+  weaponCacheNodeId: number;
+  weaponCacheRespawnTurns: number;
+  bloodTideTurns: number;
+  overviewCamera: boolean;
+  minigameId: MinigameId | null;
+  minigameTimeLeft: number;
+  minigameAliveCount: number;
+  minigameStandings: MinigameStanding[];
+  awards: AwardResult[];
+  winnerId: number | null;
+  totalTurnsTaken: number;
+  minigamesCompleted: number;
+  players: Array<{
+    id: number;
+    name: string;
+    isHuman: boolean;
+    hp: number;
+    keys: number;
+    goblets: number;
+    nodeId: number;
+    isSideSlot: boolean;
+    hasCactus: boolean;
+    nukeTurns: number;
+    itemCount: number;
+    items: ItemId[];
+  }>;
+}
