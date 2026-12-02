@@ -179,7 +179,7 @@ export interface GameSnapshot {
   matchMode: 'board' | 'mini';
   mapName: 'pirate' | 'wreck';
   minigameLimit: number;
-  loading: { completed: number; total: number; label: string } | null;
+  loading: { completed: number; total: number; label: string; loadedBytes: number; totalBytes: number; error: string } | null;
   menuView: MainMenuView;
   modelPreviewActive: boolean;
   turnStep: BoardTurnStep;

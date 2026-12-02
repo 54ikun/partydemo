@@ -29,7 +29,15 @@ function colyseusCspSafePlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [colyseusCspSafePlugin()],
-  server: { host: '127.0.0.1', port: 5174 },
+  server: {
+    host: '127.0.0.1', port: 5174, strictPort: true,
+    proxy: {
+      '/network': {
+        target: 'http://127.0.0.1:2567', ws: true,
+        rewrite: (path) => path.replace(/^\/network/, ''),
+      },
+    },
+  },
   build: {
     rollupOptions: { output: { manualChunks: { three: ['three'], networking: ['@colyseus/sdk'] } } },
   },

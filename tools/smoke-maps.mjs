@@ -82,6 +82,7 @@ try {
     });
     page.on('response', (response) => { if (response.status() >= 400) errors.push(response.url()); });
     await page.goto(root);
+    await page.getByRole('button', { name: '进入游戏', exact: true }).click();
     await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
     await lobby(page);
     const playerCount = map === 'pirate' ? 8 : 4;

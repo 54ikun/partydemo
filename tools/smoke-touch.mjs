@@ -15,6 +15,7 @@ try {
   });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(root);
+  await page.getByRole('button', { name: '进入游戏', exact: true }).tap();
   await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   const capture = () => page.evaluate(() => window.__GAME_PROBE__.snapshot());
   const settings = page.getByRole('dialog', { name: '设置' });
@@ -43,6 +44,8 @@ try {
   await closeSettings();
 
   await page.reload();
+  await page.getByRole('button', { name: '进入游戏', exact: true }).tap();
+  await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   await openHomeSettings();
   assert.equal(await quality.inputValue(), 'high');
   assert.equal(await frameLimit.inputValue(), '30');
@@ -159,6 +162,8 @@ try {
   await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.boardPoses[0].locomotion === 'walk');
   await page.locator('#btn-back-home').tap();
   await page.reload();
+  await page.getByRole('button', { name: '进入游戏', exact: true }).tap();
+  await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
 
   await openLobby();
   await page.locator('[data-rule="mode"]').selectOption('mini');

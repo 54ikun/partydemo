@@ -5,6 +5,20 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private diceSounds: { jumps: HTMLAudioElement[]; pop: HTMLAudioElement } | null = null;
   public muted = false;
+  private inactive = false;
+  private voices = new Set<OscillatorNode>();
+
+  public setInactive(inactive: boolean): void {
+    this.inactive = inactive;
+    if (!inactive) return; // 下次用户操作时再恢复，避免后台声音补播。
+    for (const voice of this.voices) { try { voice.stop(); } catch { /* 已停止 */ } }
+    this.voices.clear();
+    if (this.ctx) void this.ctx.suspend().catch(() => {});
+    for (const clip of [...(this.diceSounds?.jumps ?? []), ...(this.diceSounds ? [this.diceSounds.pop] : [])]) {
+      clip.pause();
+      clip.currentTime = 0;
+    }
+  }
 
   public prepareBoardDice(): void {
     if (this.diceSounds) return;
@@ -26,13 +40,13 @@ class SoundEngine {
   }
 
   private playDiceSound(clip: HTMLAudioElement): void {
-    if (this.muted) return;
+    if (this.muted || this.inactive) return;
     clip.currentTime = 0;
     void clip.play().catch(() => {});
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.inactive) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -54,6 +68,8 @@ class SoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
+    this.voices.add(osc);
+    osc.onended = () => { this.voices.delete(osc); osc.disconnect(); };
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);

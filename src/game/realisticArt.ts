@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fetchAsset } from '../domain/asset-load.mjs';
 import { attachOptionalGlbSlot } from './assetSlots';
 import type { BoardGraph } from './boardGraph';
 import { boardAssetUrl } from './boardMaps';
@@ -541,7 +542,7 @@ function buildPodiumScene(tex: RealisticTextureBank, swayList: THREE.Object3D[])
   return g;
 }
 
-export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph): BoardVisualHandles {
+export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { signal: AbortSignal; onProgress: (loaded: number, total: number) => void }): BoardVisualHandles {
   const tex = getRealisticTextureBank();
   const boardGroup = new THREE.Group();
   const stage = new THREE.Group();
@@ -609,8 +610,19 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph): BoardVis
   const waterMaterials = new Set<THREE.MeshStandardMaterial>();
   const waterBlue = new THREE.Color(0x27aeb8);
   const waterRed = new THREE.Color(0xa81c26);
-  const ready = new GLTFLoader().loadAsync(boardAssetUrl(graph.map, 'glb')).then(({ scene: built }) => {
-    if (disposed) {
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const url = boardAssetUrl(graph.map, 'glb').replace(/\.glb$/, mobile ? '.mobile.glb' : '.glb');
+  const ready = (async () => {
+    const loader = new GLTFLoader();
+    if (mobile) {
+      const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js');
+      loader.setMeshoptDecoder(MeshoptDecoder);
+    }
+    const bytes = await fetchAsset(url, load);
+    load?.signal.throwIfAborted();
+    return loader.parseAsync(bytes, url.slice(0, url.lastIndexOf('/') + 1));
+  })().then(({ scene: built }) => {
+    if (disposed || load?.signal.aborted) {
       disposeMapAsset(built);
       return;
     }

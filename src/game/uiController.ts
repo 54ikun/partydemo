@@ -169,6 +169,16 @@ export class UiController {
     this.bootFillEl = this.bootOverlay.querySelector<HTMLDivElement>('.pp-boot-fill')!;
     this.bootPercentEl = this.bootOverlay.querySelector<HTMLSpanElement>('.pp-boot-percent')!;
     this.bootStepEl = this.bootOverlay.querySelector<HTMLDivElement>('.pp-boot-step-text')!;
+    const actions = document.createElement('div');
+    const retry = document.createElement('button');
+    retry.textContent = '重试加载';
+    retry.dataset.loadRetry = '';
+    retry.onclick = () => this.controller.retryMatchLoad();
+    const cancel = document.createElement('button');
+    cancel.textContent = '退出加载';
+    cancel.onclick = () => this.controller.returnToMainMenu();
+    actions.append(retry, cancel);
+    this.bootOverlay.querySelector('.pp-boot-center')!.append(actions);
     this.panelLayer.append(this.bootOverlay);
 
     // 5. Main Menu / Lobby Overlay
@@ -220,7 +230,10 @@ export class UiController {
     const pct = Math.floor(loading.completed / loading.total * 100);
     this.bootFillEl.style.width = `${pct}%`;
     this.bootPercentEl.textContent = `${pct}%`;
-    this.bootStepEl.textContent = loading.label;
+    const mb = (bytes: number) => (bytes / 1_000_000).toFixed(2);
+    const bytes = loading.loadedBytes ? `地图 ${mb(loading.loadedBytes)} MB${loading.totalBytes ? ` / ${mb(loading.totalBytes)} MB` : ''}；下载后仍需解析与准备角色` : '等待资源下载';
+    this.bootStepEl.textContent = loading.error ? `加载失败：${loading.error}` : `${loading.label} · ${bytes}`;
+    this.bootOverlay.querySelector<HTMLButtonElement>('[data-load-retry]')!.hidden = !loading.error;
     this.bootFillEl.parentElement?.setAttribute('aria-valuenow', String(pct));
   }
 
@@ -268,6 +281,7 @@ export class UiController {
           minigame.setTouchControl(control, false);
           button.removeAttribute('data-held');
           this.touchReleases.delete(event.pointerId);
+          if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
         });
       });
       const release = (event: PointerEvent) => this.touchReleases.get(event.pointerId)?.();
@@ -280,7 +294,7 @@ export class UiController {
     return controls;
   }
 
-  private readonly releaseMinigameTouch = () => {
+  public readonly releaseMinigameTouch = () => {
     for (const release of this.touchReleases.values()) release();
   };
 
@@ -328,6 +342,8 @@ export class UiController {
       menuView: snap.menuView,
       muted: sound.muted,
       turnStep: snap.turnStep,
+      boardTrial: snap.boardTrial,
+      boardTrialCanAct: snap.boardTrialCanAct,
       presetId: snap.presetId,
       round: snap.round,
       activePlayerId: snap.activePlayerId,
@@ -776,10 +792,10 @@ export class UiController {
         ? `
           <div class="pp-mp-alert-card">
             <b>📡 联机房间已断开</b>
-            <p>原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 仍可尝试重连，或退出释放席位。</p>
+            <p>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 仍可尝试重连，或退出释放席位。` : `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 的席位不会保留，可重新加入，但不会恢复原身份或席位。`}</p>
             <div class="pp-btn-row">
-              <button id="btn-reconnect-room" class="pp-primary-btn compact" ${mp.busyAction ? 'disabled' : ''}>重连原房</button>
-              <button id="btn-leave-room" class="pp-danger-outline-btn" ${mp.busyAction ? 'disabled' : ''}>退出占座</button>
+              <button id="btn-reconnect-room" class="pp-primary-btn compact" ${mp.busyAction ? 'disabled' : ''}>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '重连原房' : '重新加入'}</button>
+              <button id="btn-leave-room" class="pp-danger-outline-btn" ${mp.busyAction ? 'disabled' : ''}>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '退出占座' : '返回大厅'}</button>
             </div>
           </div>
         `
@@ -787,7 +803,7 @@ export class UiController {
 
     const roomsListHtml =
       mp.checkStatus !== 'ready'
-        ? `<div class="pp-empty-box">当前未处于 Craft 固定版本联机环境。打包并打开固定版本试玩后，即可一键创建房间或加入好友房间；现在可先返回主界面点击「开始游戏」体验单人/AI 派对。</div>`
+        ? `<div class="pp-empty-box">${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '当前未处于 Craft 固定版本联机环境。请打包并打开固定版本试玩，或返回主界面体验单人/AI 派对。' : '请先连接独立大厅服务；本地开发需启动服务端。首阶段仅支持联机大厅，单人/AI 对局可从主界面进入。'}</div>`
         : mp.listError
           ? `<div class="pp-empty-box error">房间列表获取失败：${escapeHtml(mp.listError)}</div>`
           : !mp.listLoaded
@@ -851,7 +867,7 @@ export class UiController {
         <button id="btn-refresh-rooms" class="pp-secondary-btn inline" ${canOperate ? '' : 'disabled'}>🔄 刷新房间</button>
       </div>
 
-      <div class="pp-section-label">在线房间列表（最多 4 人同房）</div>
+      <div class="pp-section-label">在线房间列表（最多 8 人同房）</div>
       <div class="pp-room-list">${roomsListHtml}</div>
 
       ${diagnosticHtml}
@@ -1154,15 +1170,15 @@ export class UiController {
     this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
-        <span class="pp-round-main">第 ${snap.round}/${snap.maxRounds} 回合</span>
-        <span class="pp-round-sub">目标 🏆${snap.targetGoblets} · 开箱 🔑40</span>
+        <span class="pp-round-main">${snap.boardTrial ? '棋盘移动联机测试' : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
+        <span class="pp-round-sub">${snap.boardTrial ? '实验模式 · 落点停止，不结算' : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
         ${tideBadge}${wormBadge}
       </div>
       <div class="pp-players-row">${cards}</div>
       <div class="pp-top-actions">
         <button id="btn-overview" class="pp-tool-btn" aria-pressed="${snap.overviewCamera}">${snap.overviewCamera ? '跟随镜头' : '全局视角'}</button>
         <button id="btn-board-settings" class="pp-tool-btn subtle">设置</button>
-        <button id="btn-back-home" class="pp-tool-btn subtle">🏠 主菜单</button>
+        <button id="btn-back-home" class="pp-tool-btn subtle">${snap.boardTrial ? '退出联机实验' : '主菜单'}</button>
         ${snap.overviewCamera ? `<span class="pp-map-controls">${this.touch ? '单指拖动 · 双指缩放' : '拖动 / 方向键平移 · 滚轮缩放'}</span>` : ''}
       </div>
     `;
@@ -1177,6 +1193,15 @@ export class UiController {
   }
 
   private renderBottomDock(snap: ReturnType<BoardController['getSnapshot']>): void {
+    if (snap.boardTrial) {
+      const board = snap.boardTrial;
+      const active = snap.players.find(player => player.id === snap.activePlayerId);
+      const canRoll = snap.boardTrialCanAct && board.phase === 'await_roll';
+      const status = board.phase === 'landing_pending' ? '已抵达落点，实验停止；不结算格子、道具、机关、回合或小游戏。' : board.phase === 'branch_choice' ? (snap.boardTrialCanAct ? '请选择棋盘上的路线标记。' : `等待玩家 ${active?.name ?? ''} 选择路线。`) : board.phase === 'moving' ? `服务器移动中 · 剩余 ${board.remainingSteps} 步` : snap.boardTrialCanAct ? '轮到你掷骰，点数和移动由服务器决定。' : `等待玩家 ${active?.name ?? ''} 掷骰。`;
+      this.bottomDock.innerHTML = `<div class="pp-dock-status">${escapeHtml(status)}</div><div class="pp-dock-body"><div class="pp-empty-bag">${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button></div>`;
+      this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
+      return;
+    }
     const human = snap.players[0];
     const active = snap.players[snap.activePlayerId];
     const isHumanAction = snap.activePlayerId === 0 && snap.turnStep === 'action_choice';

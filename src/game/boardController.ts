@@ -1,5 +1,6 @@
 import { createLobbyCharacter, type CharacterRig } from './lobbyCharacter';
 import * as THREE from 'three';
+import { withLoadDeadline } from '../domain/asset-load.mjs';
 import {
   CHARACTER_COLOR_SWATCHES,
   inspectAndMountGlbPreview,
@@ -9,6 +10,8 @@ import {
   type GlbPreviewHandle,
 } from './assetSlots';
 import { BoardGraph } from './boardGraph';
+import type { BoardTrialState } from '../domain/network-board.mjs';
+import type { OnlineRoomView } from '../multiplayer/onlinePartySystem';
 import { boardWalkControls, findBoardSlot, planBoardWalk, tryBoardWalkCurve } from './boardSpacing';
 import { BOARD_MAPS, type BoardMapId } from './boardMaps';
 import { BoardDice } from './boardDice';
@@ -30,7 +33,7 @@ import {
   NORMAL_ITEM_POOL,
   SUPER_ITEM_POOL,
 } from './config';
-import { MinigameEngine } from './minigameEngine';
+import type { MinigameEngine } from './minigameEngine';
 import { DICE_JUMP_BLEND, type CharacterMotion } from './originalMotions';
 import { sound } from './sound';
 import type {
@@ -90,6 +93,70 @@ export class BoardController {
   private get activeMap(): BoardMapId { return this.graph.map; }
   private lobbyMatch: LobbyMatch | null = null;
   private checkpoint: MatchCheckpoint | null = null;
+  private authoritativeBoard: BoardTrialState | null = null;
+  private boardSessions: string[] = [];
+  private selfSessionId = '';
+  private trialRoomId = '';
+  private leavingTrialRoomId = '';
+  private matchRequest = 0;
+  public commandSink: ((type: string, payload: unknown) => void) | null = null;
+  public onLeaveBoardTrial: (() => void) | null = null;
+
+  public applyOnlineRoom(room: OnlineRoomView | null): void {
+    const board = room?.board ?? null;
+    if (!board || !room) {
+      this.leavingTrialRoomId = '';
+      if (this.authoritativeBoard) {
+        this.authoritativeBoard = null;
+        this.returnToMainMenu();
+      }
+      return;
+    }
+    if (this.leavingTrialRoomId === room.lobbyRoomId) return;
+    if (this.authoritativeBoard && (this.authoritativeBoard.map !== board.map || this.boardSessions.join() !== room.players.filter(p => p.slot >= 0).sort((a,b) => a.slot-b.slot).map(p => p.sessionId).join())) {
+      this.authoritativeBoard = null;
+      this.returnToMainMenu();
+    }
+    const starting = !this.authoritativeBoard;
+    this.authoritativeBoard = board;
+    if (starting) {
+      if (this.phase !== 'title') {
+        this.authoritativeBoard = null;
+        this.returnToMainMenu();
+        this.authoritativeBoard = board;
+      }
+      this.selfSessionId = room.dsSessionId;
+      this.trialRoomId = room.lobbyRoomId;
+      const seats = room.players.filter(p => p.slot >= 0).slice().sort((a,b) => a.slot-b.slot);
+      this.boardSessions = seats.map(p => p.sessionId);
+      this.launchLocalLobby({ rules: {...room.rules, mode: 'board', map: board.map as BoardMapId}, seats });
+    } else if (this.phase === 'board_turn') this.projectOnlineBoard();
+  }
+
+  private projectOnlineBoard(): void {
+    const board = this.authoritativeBoard;
+    if (!board) return;
+    this.turnOrder = board.order.map(sid => this.boardSessions.indexOf(sid)).filter(id => id >= 0);
+    this.turnIndex = Math.max(0, board.order.indexOf(board.turnSessionId));
+    for (const player of this.players) {
+      const state = board.players[this.boardSessions[player.id]];
+      if (state) { player.nodeId = state.nodeId; player.keys = state.keys; }
+      player.items = [];
+    }
+    this.lastDiceValue = board.diceValue;
+    this.remainingSteps = board.remainingSteps;
+    this.turnStep = board.phase === 'await_roll' ? 'action_choice' : board.phase === 'branch_choice' ? 'branch_choice' : board.phase === 'moving' ? 'moving' : 'turn_end';
+    this.routeChoices = board.phase === 'branch_choice' && board.turnSessionId === this.selfSessionId
+      ? board.branchOptions.map(option => ({ label: `${option.moveType === 'cannon' ? '炮台' : '路线'} → ${option.to}${option.keyCost ? ` · ${option.keyCost} 钥匙` : ''}`, position: this.nodePosition(option.to), paid: option.keyCost > 0, edge: null })) : [];
+    this.activeTask = null;
+    this.diceRoll = null;
+    this.activePrompt = null;
+    this.boardLocomotion = 'idle';
+    this.rebuildStandingPositions();
+    this.syncAllPlayerPositionsImmediate();
+    this.visuals.updatePathGuide(board.trace);
+    this.notify();
+  }
   private readonly aiDifficulty = new Map<number, number>();
   private boardVisuals: BoardVisualHandles | null = null;
   private minigameEngine: MinigameEngine | null = null;
@@ -108,6 +175,10 @@ export class BoardController {
 
   private phase: GamePhase = 'title';
   private loadStage = 0;
+  private loadAbort: AbortController | null = null;
+  private loadError = '';
+  private loadBytes = 0;
+  private loadTotal = 0;
   private boardPrepared = false;
   private rigsDirty = true;
   private disposed = false;
@@ -400,7 +471,37 @@ export class BoardController {
     this.previewLoading = false;
   }
 
+  private discardUnpreparedBoard(): void {
+    this.invalidateCharacterRigs();
+    this.boardVisuals?.dispose?.();
+    this.boardVisuals?.boardGroup.removeFromParent();
+    this.boardVisuals?.podiumGroup.removeFromParent();
+    this.boardDice?.dispose();
+    this.minigameEngine?.dispose();
+    this.boardVisuals = null;
+    this.boardDice = null;
+    this.minigameEngine = null;
+    this.boardPrepared = false;
+  }
+
+  public retryMatchLoad(): void {
+    if (this.phase !== 'loading' || !this.loadError) return;
+    void this.prepareMatch();
+  }
+
   public returnToMainMenu(): void {
+    if (this.phase === 'loading') this.discardUnpreparedBoard();
+    const leavingTrial = this.authoritativeBoard !== null;
+    this.authoritativeBoard = null;
+    if (leavingTrial) this.leavingTrialRoomId = this.trialRoomId;
+    this.trialRoomId = '';
+    this.boardSessions = [];
+    this.selfSessionId = '';
+    this.matchRequest += 1;
+    this.loadAbort?.abort();
+    this.loadAbort = null;
+    this.loadError = '';
+    if (leavingTrial) this.onLeaveBoardTrial?.();
     sound.click();
     this.activeTask = null;
     this.diceRoll = null;
@@ -421,6 +522,10 @@ export class BoardController {
     this.notify();
   }
 
+  public clearInput(): void {
+    this.minigameEngine?.releaseKeys();
+  }
+
   public isBloodTideActive(): boolean {
     return this.bloodTideTurns > 0;
   }
@@ -434,10 +539,10 @@ export class BoardController {
   }
 
   private resetRoster(): void {
-    const seats = this.lobbyMatch?.seats.slice().sort((a,b) => Number(b.self)-Number(a.self) || a.slot-b.slot);
+    const seats = this.lobbyMatch?.seats.slice().sort((a,b) => this.authoritativeBoard ? a.slot-b.slot : Number(b.self)-Number(a.self) || a.slot-b.slot);
     const roster = seats ? seats.map((seat,id) => {
       const colorHex = COLORS[seat.look.color];
-      return {id,name:seat.name,isHuman:!seat.bot,colorHex,colorNum:parseInt(colorHex.slice(1),16),accentHex:colorHex};
+      return {id,name:seat.name,isHuman:this.authoritativeBoard ? seat.self : !seat.bot,colorHex,colorNum:parseInt(colorHex.slice(1),16),accentHex:colorHex};
     }) : CHARACTER_ROSTER;
     this.aiDifficulty.clear();
     seats?.forEach((seat,id) => this.aiDifficulty.set(id,seat.difficulty));
@@ -488,8 +593,8 @@ export class BoardController {
       this.hitFlashes.set(p.id, 0);
     }
 
-    this.chestNodeId = this.graph.pickChestNode([this.graph.startNode.id]);
-    this.weaponCacheNodeId = this.graph.pickRandomWeaponCacheNode([this.chestNodeId]);
+    this.chestNodeId = this.authoritativeBoard ? this.graph.startNode.id : this.graph.pickChestNode([this.graph.startNode.id]);
+    this.weaponCacheNodeId = this.authoritativeBoard ? -1 : this.graph.pickRandomWeaponCacheNode([this.chestNodeId]);
     this.weaponCacheRespawnTurns = 0;
     this.bloodTideTurns = 0;
     this.wormTurns = 0;
@@ -562,6 +667,12 @@ export class BoardController {
   }
 
   public chooseBoardRoute(index: number): void {
+    if (this.authoritativeBoard) {
+      const board = this.authoritativeBoard;
+      const option = board.branchOptions[index];
+      if (this.phase === 'board_turn' && board.turnSessionId === this.selfSessionId && board.phase === 'branch_choice' && option) this.commandSink?.('choose_branch', {to: option.to});
+      return;
+    }
     const choice = this.routeChoices[index];
     if (this.phase !== 'board_turn' || this.turnStep !== 'branch_choice' || !choice) return;
     this.routeChoices = [];
@@ -642,7 +753,7 @@ export class BoardController {
   }
 
   private writeCheckpoint(): void {
-    if (!this.lobbyMatch) return;
+    if (!this.lobbyMatch || this.authoritativeBoard) return;
     saveCheckpoint({match:this.lobbyMatch, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns});
   }
 
@@ -662,19 +773,33 @@ export class BoardController {
   }
 
   private async prepareMatch(): Promise<void> {
+    this.loadAbort?.abort();
+    const abort = new AbortController();
+    this.loadAbort = abort;
+    this.loadError = '';
+    this.loadBytes = this.loadTotal = 0;
+    const request = ++this.matchRequest;
     this.phase = 'loading';
     this.loadStage = this.boardVisuals ? 2 : 0;
     this.notify();
     try {
       await afterNextPaint();
-      if (this.disposed) return;
+      if (this.disposed || request !== this.matchRequest) return;
       if (!this.boardVisuals) {
         this.prepareEnvironment();
         this.loadStage = 1;
         this.notify();
         await afterNextPaint();
-        if (this.disposed) return;
-        const visuals = buildBoardScene(this.scene, this.graph);
+        if (this.disposed || request !== this.matchRequest) return;
+        const { MinigameEngine } = await withLoadDeadline(import('./minigameEngine'), abort);
+        if (this.disposed || request !== this.matchRequest) return;
+        const visuals = buildBoardScene(this.scene, this.graph, { signal: abort.signal, onProgress: (loaded, total) => {
+          if (request !== this.matchRequest || abort.signal.aborted) return;
+          this.loadBytes = loaded;
+          this.loadTotal = total;
+          this.notify();
+        } });
+        void visuals.ready.catch(() => {}); // 下一绘制帧后统一报告失败，避免提前拒绝变为未处理异常。
         this.boardDice = new BoardDice();
         sound.prepareBoardDice();
         visuals.boardGroup.add(this.boardDice.root);
@@ -684,38 +809,39 @@ export class BoardController {
       this.loadStage = 2;
       this.notify();
       await afterNextPaint();
-      if (this.disposed) return;
+      if (this.disposed || request !== this.matchRequest) return;
       this.initPlayersAndScene();
-      await Promise.all([this.visuals.ready, this.boardDice?.ready, ...Array.from(this.rigs.values(), (rig) => rig.ready)]);
-      if (this.disposed) return;
+      await withLoadDeadline(Promise.all([this.visuals.ready, this.boardDice?.ready, ...Array.from(this.rigs.values(), (rig) => rig.ready)]), abort);
+      if (this.disposed || request !== this.matchRequest) return;
       this.loadStage = 3;
       this.notify();
       await afterNextPaint();
-      if (this.disposed) return;
+      if (this.disposed || request !== this.matchRequest) return;
       this.updateCamera(0, true);
       this.renderPreparedBoard();
       this.boardPrepared = true;
       this.rigsDirty = false;
       this.enterMatch();
     } catch (error) {
-      if (this.disposed) return;
+      if (this.disposed || request !== this.matchRequest) return;
       console.error('[Match loading]', error);
-      this.invalidateCharacterRigs();
-      this.returnToMainMenu();
-      this.boardVisuals?.dispose?.();
-      this.boardVisuals?.boardGroup.removeFromParent();
-      this.boardVisuals?.podiumGroup.removeFromParent();
-      this.boardDice?.dispose();
-      this.boardDice = null;
-      this.minigameEngine?.dispose();
-      this.boardVisuals = null;
-      this.minigameEngine = null;
-      this.boardPrepared = false;
-      this.emitToast('棋盘加载失败，请点击「开始游戏」重试。', 'danger');
+      abort.abort();
+      this.discardUnpreparedBoard();
+      this.loadError = error instanceof Error ? error.message : '资源加载失败';
+      this.notify();
     }
   }
 
   private enterMatch(): void {
+    if (this.authoritativeBoard) {
+      this.checkpoint = null;
+      this.phase = 'board_turn';
+      this.visuals.chestGroup.visible = false;
+      this.visuals.weaponCacheGroup.visible = false;
+      this.projectOnlineBoard();
+      this.updateCamera(0, true);
+      return;
+    }
     if (this.checkpoint) {
       const saved = this.checkpoint;
       this.checkpoint = null;
@@ -865,6 +991,7 @@ export class BoardController {
 
   /** Human clicks an item in inventory. */
   public requestUseItem(itemId: ItemId): void {
+    if (this.authoritativeBoard) return;
     if (this.phase !== 'board_turn' || this.turnStep !== 'action_choice') return;
     const p = this.getActivePlayer();
     if (!p.isHuman) return;
@@ -909,6 +1036,7 @@ export class BoardController {
 
   /** Human selects an option in any active modal prompt (target / branch / chest / reaper). */
   public resolvePromptChoice(optionId: string): void {
+    if (this.authoritativeBoard) return;
     if (!this.activePrompt) return;
     const kind = this.activePrompt.kind;
     const p = this.getActivePlayer();
@@ -1146,6 +1274,11 @@ export class BoardController {
 
   /** Trigger dice roll (real human button / Space key, or AI turn). */
   public rollDice(): void {
+    if (this.authoritativeBoard) {
+      const board = this.authoritativeBoard;
+      if (this.phase === 'board_turn' && board.phase === 'await_roll' && board.turnSessionId === this.selfSessionId) this.commandSink?.('roll_dice', {});
+      return;
+    }
     if (this.phase !== 'board_turn' || this.turnStep !== 'action_choice') return;
     this.turnStep = 'rolling';
     this.activePrompt = null;
@@ -1701,6 +1834,7 @@ export class BoardController {
 
   /** Continue from minigame result screen back to next board round or endgame awards. */
   public continueAfterMinigame(): void {
+    if (this.authoritativeBoard) return;
     if (this.phase !== 'minigame_result') return;
     sound.click();
     this.minigame.stopAndHide();
@@ -1919,6 +2053,14 @@ export class BoardController {
       }
     }
 
+    // 权威实验只更新表现，不运行本地回合、AI、超时或骰子状态机。
+    if (this.authoritativeBoard) {
+      this.visuals.updateVisuals(this.totalTime, false);
+      for (const player of this.players) this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, 'idle', 0, 1);
+      this.updateCamera(clampedDt);
+      return;
+    }
+
     // Tick active choreography task
     if (this.activeTask) {
       this.activeTask(clampedDt);
@@ -2032,16 +2174,18 @@ export class BoardController {
     this.camera.updateMatrixWorld();
   }
 
-  public getSnapshot(): GameSnapshot {
+  public getSnapshot(): GameSnapshot & { boardTrial: BoardTrialState | null; boardTrialCanAct: boolean } {
     const active = this.getActivePlayer();
     return {
+      boardTrial: this.authoritativeBoard,
+      boardTrialCanAct: this.authoritativeBoard?.turnSessionId === this.selfSessionId,
       phase: this.phase,
       matchMode: this.lobbyMatch?.rules.mode ?? 'board',
       mapName: this.activeMap,
       minigameLimit: this.lobbyMatch?.rules.minigames ?? 0,
       boardInitialized: this.boardVisuals !== null,
       loading: this.phase === 'loading'
-        ? { completed: this.loadStage, total: LOAD_STAGES.length, label: LOAD_STAGES[this.loadStage] }
+        ? { completed: this.loadStage, total: LOAD_STAGES.length, label: LOAD_STAGES[this.loadStage], loadedBytes: this.loadBytes, totalBytes: this.loadTotal, error: this.loadError }
         : null,
       menuView: this.menuView,
       modelPreviewActive: this.previewHandle !== null,
@@ -2051,7 +2195,7 @@ export class BoardController {
       maxRounds: this.lobbyMatch?.rules.mode === 'mini' ? this.lobbyMatch.rules.minigames : this.preset.maxRounds,
       targetGoblets: this.preset.targetGoblets,
       activePlayerId: active ? active.id : 0,
-      humanPlayerId: 0,
+      humanPlayerId: this.authoritativeBoard ? this.boardSessions.indexOf(this.selfSessionId) : 0,
       lastDiceValue: this.lastDiceValue,
       remainingSteps: this.remainingSteps,
       chestNodeId: this.chestNodeId,
@@ -2087,6 +2231,9 @@ export class BoardController {
 
   public dispose(): void {
     this.disposed = true;
+    this.matchRequest += 1;
+    this.loadAbort?.abort();
+    this.loadAbort = null;
     this.activeTask = null;
     this.clearPreviewModel();
     for (const rig of this.rigs.values()) {

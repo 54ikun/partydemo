@@ -1,8 +1,10 @@
 import { normalizeLook, normalizeRules, type PartyRules } from '../../ds/lobby-rules.mjs';
 import type { PartySeat } from '../game/lobbyState';
+import type { BoardTrialState as NetworkBoardState } from '../domain/network-board.mjs';
 // src/multiplayer/onlinePartySystem.ts — 海盗派对联机大厅与 DS 状态同步业务 System
 import { getStateCallbacks, type Room } from '@colyseus/sdk';
 import { connectDS } from './multiplayer';
+import { StandaloneSession, type StandaloneSnapshot } from './standaloneSession';
 import {
   checkMultiplayer,
   createRoom,
@@ -59,6 +61,7 @@ export interface OnlineRoomView {
   miniHit: boolean;
   miniKind: string;
   miniTarget: number;
+  board?: NetworkBoardState | null;
 }
 
 export interface DiagnosticSummary {
@@ -162,7 +165,18 @@ export class OnlinePartySystem {
   public onToast: ((text: string, tone: 'info' | 'good' | 'danger' | 'gold') => void) | null = null;
   public onRoomStateSync: ((view: OnlineRoomView | null) => void) | null = null;
 
+  private readonly standalone: StandaloneSession | null;
+
   constructor() {
+    this.standalone = import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? null : new StandaloneSession();
+    if (this.standalone) {
+      this.unsubRuntime = () => {};
+      this.unsubResumeFail = () => {};
+      this.standalone.onChange = () => this.emitChange();
+      this.standalone.onToast = (text, tone) => this.onToast?.(text, tone);
+      this.standalone.onSnapshot = (snapshot, roomId, sessionId) => this.rebuildStandaloneView(snapshot, roomId, sessionId);
+      return;
+    }
     this.unsubRuntime = onRuntimeChange(() => {
       if (this.disposed) return;
       if (this.lobbyOpen && !this.dsRoom) {
@@ -180,6 +194,10 @@ export class OnlinePartySystem {
   }
 
   public getSnapshot(): OnlineLobbySnapshot {
+    if (this.standalone) return {
+      ...this.standalone.getSnapshot(),
+      connectedRoom: this.roomView ? { ...this.roomView, players: this.roomView.players.map(player => ({ ...player })) } : null,
+    };
     const rt = getRuntimeSnapshot();
     return {
       checkStatus: this.checkStatus,
@@ -200,23 +218,19 @@ export class OnlinePartySystem {
   }
 
   public openLobby(): void {
+    if (this.standalone) return this.standalone.openLobby();
     this.lobbyOpen = true;
     void this.refreshCheck();
   }
 
   public closeLobby(): void {
+    if (this.standalone) return this.standalone.closeLobby();
     this.lobbyOpen = false;
     this.stopPolling();
   }
 
   public async refreshCheck(): Promise<void> {
-    if (import.meta.env.VITE_ENABLE_CRAFT_ONLINE !== 'true') {
-      this.checkStatus = 'unavailable';
-      this.statusMessage = '独立版默认提供单机 / AI。原 Craft 联机适配已保留，但需要平台固定版本环境；不能仅启动本地页面实现联网。';
-      this.stopPolling();
-      this.emitChange();
-      return;
-    }
+    if (this.standalone) return this.standalone.refreshCheck();
     if (this.checkPromise) return this.checkPromise;
     const gen = ++this.checkGeneration;
     this.checkStatus = 'checking';
@@ -271,6 +285,7 @@ export class OnlinePartySystem {
   }
 
   public async refreshRoomList(): Promise<void> {
+    if (this.standalone) return this.standalone.refreshRoomList();
     if (this.checkStatus !== 'ready' || this.dsRoom) return;
     try {
       const { items } = await listRooms(GAME_MODE);
@@ -290,6 +305,7 @@ export class OnlinePartySystem {
   }
 
   public async createNewRoom(): Promise<void> {
+    if (this.standalone) return this.standalone.connect();
     if (this.checkStatus !== 'ready' || this.busyAction || this.dsRoom) return;
     this.busyAction = 'creating';
     this.alreadyInRoom = null;
@@ -327,6 +343,10 @@ export class OnlinePartySystem {
   }
 
   public async joinExistingRoom(roomId: string): Promise<void> {
+    if (this.standalone) {
+      if (roomId.trim()) await this.standalone.connect(roomId.trim());
+      return;
+    }
     if (this.checkStatus !== 'ready' || this.busyAction || this.dsRoom || !roomId) return;
     this.busyAction = 'joining';
     this.alreadyInRoom = null;
@@ -361,6 +381,11 @@ export class OnlinePartySystem {
   }
 
   public async reconnectLastRoom(): Promise<void> {
+    if (this.standalone) {
+      const roomId = this.standalone.getSnapshot().disconnectedRoomId;
+      if (roomId) await this.standalone.connect(roomId);
+      return;
+    }
     const targetId = this.disconnectedRoomId || this.activeLobbyRoomId;
     if (!targetId || this.busyAction || this.dsRoom) return;
     this.busyAction = 'reconnecting';
@@ -394,6 +419,7 @@ export class OnlinePartySystem {
   }
 
   public async handleResumeOriginalRoom(): Promise<void> {
+    if (this.standalone) return this.reconnectLastRoom();
     if (!this.alreadyInRoom) return;
     try {
       await resumeOriginalRoom({
@@ -410,6 +436,7 @@ export class OnlinePartySystem {
   }
 
   public async leaveCurrentOrConflictRoom(explicitRoomId?: string): Promise<void> {
+    if (this.standalone) return this.standalone.leave();
     const targetRoomId = explicitRoomId || this.alreadyInRoom?.roomId || this.activeLobbyRoomId || this.disconnectedRoomId;
     if (this.busyAction === 'leaving') return;
     this.busyAction = 'leaving';
@@ -452,22 +479,25 @@ export class OnlinePartySystem {
     }
   }
 
-  public sendLobby(type: string, payload: unknown): void { this.dsRoom?.send(type,payload); }
+  public sendLobby(type: string, payload: unknown = {}): void {
+    if (this.standalone) this.standalone.send(type, payload);
+    else this.dsRoom?.send(type, payload);
+  }
 
   public sendToggleReady(): void {
-    this.dsRoom?.send('toggle_ready');
+    this.sendLobby('toggle_ready');
   }
 
   public sendStartMatch(): void {
-    this.dsRoom?.send('start_match');
+    this.sendLobby('start_match');
   }
 
   public sendRollDice(): void {
-    this.dsRoom?.send('roll_dice');
+    this.sendLobby('roll_dice');
   }
 
   public sendRaidOpponent(targetSessionId: string): void {
-    this.dsRoom?.send('raid_opponent', { targetSessionId });
+    this.sendLobby('raid_opponent', { targetSessionId });
   }
 
   public getDiagnosticCopyText(): string {
@@ -561,6 +591,34 @@ export class OnlinePartySystem {
 
     rebuild();
     this.onToast?.('成功进入海盗联机房间！', 'good');
+  }
+
+  private rebuildStandaloneView(snapshot: StandaloneSnapshot | null, roomId: string, sessionId: string): void {
+    if (!snapshot) {
+      this.roomView = null;
+      this.onRoomStateSync?.(null);
+      this.emitChange();
+      return;
+    }
+    const rules = normalizeRules(snapshot.rules);
+    const players: OnlinePlayerView[] = Object.entries(snapshot.players)
+      .map(([sid, player]) => ({
+        ...player, sessionId: sid, uid: sid, self: sid === sessionId, isSelf: sid === sessionId,
+        difficulty: Math.max(0, Math.min(2, player.difficulty | 0)),
+        look: normalizeLook(player.look, player.slot),
+        nodeId: snapshot.board?.players[sid]?.nodeId ?? player.nodeId,
+        keys: snapshot.board?.players[sid]?.keys ?? player.keys,
+      })).sort((a, b) => a.slot - b.slot);
+    this.roomView = {
+      lobbyRoomId: roomId, dsSessionId: sessionId, phase: 'lobby', round: 0,
+      maxRounds: rules.rounds, targetGoblets: rules.trophies,
+      turnSessionId: '', chestNodeId: -1, lastEvent: '', winnerSessionId: '', winnerName: '',
+      finished: false, players, isHost: snapshot.hostSessionId === sessionId, isMyTurn: false,
+      rules, chat: snapshot.chat, miniPhase: '', miniHit: false, miniKind: '', miniTarget: -1,
+      board: snapshot.board ?? null,
+    };
+    this.onRoomStateSync?.(this.roomView);
+    this.emitChange();
   }
 
   private rebuildRoomView(): void {
@@ -685,6 +743,7 @@ export class OnlinePartySystem {
 
   public dispose(): void {
     this.disposed = true;
+    this.standalone?.dispose();
     this.stopPolling();
     this.unsubRuntime();
     this.unsubResumeFail();

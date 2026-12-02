@@ -8,21 +8,31 @@
   },
   "scripts": {
     "start": "node tools/start.mjs",
-    "dev": "vite --host 127.0.0.1",
+    "dev": "node tools/start.mjs dev",
+    "server": "node tools/start.mjs server",
+    "test:network": "node --test tests/network-integration.test.mjs",
+    "test:network-ui": "node tools/smoke-network.mjs",
+    "test:network-board": "node tools/smoke-network-board.mjs",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "check": "npm run test && npm run build",
-    "test:smoke": "node tools/smoke.mjs && node tools/smoke-minigames.mjs"
+    "test:smoke": "node tools/smoke.mjs && node tools/smoke-minigames.mjs",
+    "test:stage-a": "node tools/smoke-stage-a.mjs",
+    "assets:mobile": "node tools/build-mobile-maps.mjs"
   },
   "dependencies": {
+    "@colyseus/core": "0.17.43",
     "@colyseus/sdk": "0.17.43",
+    "@colyseus/ws-transport": "0.17.13",
+    "express": "5.3.0",
     "three": "0.185.1"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
     "@types/three": "0.185.1",
+    "meshoptimizer": "1.1.1",
     "typescript": "5.8.3",
     "vite": "7.3.8"
   }

@@ -10,6 +10,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
   await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5174');
+  await page.getByRole('button', { name: '进入游戏', exact: true }).click();
   await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   await page.screenshot({ path: artifacts + '/01-menu.png' });
   await page.getByRole('button', { name: /单机.*进入本地大厅/ }).click();

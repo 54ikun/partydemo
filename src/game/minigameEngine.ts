@@ -85,7 +85,7 @@ export class MinigameEngine {
   private readonly keyUpHandler = (e: KeyboardEvent) => {
     this.keysDown.delete(e.code);
   };
-  private readonly releaseKeys = () => {
+  public readonly releaseKeys = () => {
     this.keysDown.clear();
     this.touchControls.clear();
   };

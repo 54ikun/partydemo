@@ -46,6 +46,7 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
   };
   const onPointerUp = (event: PointerEvent) => { pointers.delete(event.pointerId); };
   const onBlur = () => {
+    for (const id of pointers.keys()) if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     pointers.clear();
     heldKeys.clear();
   };
@@ -99,6 +100,7 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   return {
+    reset: onBlur,
     update(dt: number) {
       const overview = controller.isOverviewCameraActive();
       const cursor = overview ? pointers.size ? 'grabbing' : 'grab' : '';
