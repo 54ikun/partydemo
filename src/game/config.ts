@@ -1,5 +1,5 @@
 import rawGameConfig from '../../configs/game.json';
-import type { HatStyle, ItemDefinition, ItemId, MatchPreset } from './types';
+import type { ItemDefinition, ItemId, MatchPreset } from './types';
 
 export interface GameRulesConfig {
   background: string;
@@ -56,7 +56,6 @@ export interface CharacterRosterEntry {
   colorHex: string;
   colorNum: number;
   accentHex: string;
-  hat: HatStyle;
 }
 
 export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
@@ -67,7 +66,6 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
     colorHex: '#d94841',
     colorNum: 0xd94841,
     accentHex: '#ffe0a3',
-    hat: 'pirate',
   },
   {
     id: 1,
@@ -76,7 +74,6 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
     colorHex: '#3c7fa6',
     colorNum: 0x3c7fa6,
     accentHex: '#f1eddf',
-    hat: 'sailor',
   },
   {
     id: 2,
@@ -85,7 +82,6 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
     colorHex: '#df943f',
     colorNum: 0xdf943f,
     accentHex: '#fff3c4',
-    hat: 'crown',
   },
   {
     id: 3,
@@ -94,7 +90,6 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
     colorHex: '#4f8f52',
     colorNum: 0x4f8f52,
     accentHex: '#f4c76b',
-    hat: 'bandana',
   },
 ];
 

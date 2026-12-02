@@ -98,9 +98,13 @@ function computeLocalQuat(info: BoneRestInfo, pose: WorldEulerPose): THREE.Quate
     qTmp.setFromAxisAngle(Z_AXIS, rz);
     qWorld.premultiply(qTmp);
   }
+  return applyWorldRotation(info, qWorld);
+}
+
+function applyWorldRotation(info: BoneRestInfo, rotation: THREE.Quaternion): THREE.Quaternion {
   return info.invParentWorld
     .clone()
-    .multiply(qWorld)
+    .multiply(rotation)
     .multiply(info.parentWorld)
     .multiply(info.restLocal)
     .normalize();
@@ -112,6 +116,7 @@ function buildClipFromKeyframes(
   times: number[],
   boneMap: Map<string, BoneRestInfo>,
   posesByCanonical: Record<string, WorldEulerPose[]>,
+  armRollOffset: number,
 ): THREE.AnimationClip {
   const tracks: THREE.KeyframeTrack[] = [];
 
@@ -120,8 +125,9 @@ function buildClipFromKeyframes(
     if (!info || poses.length !== times.length) continue;
 
     const values: number[] = [];
-    for (let i = 0; i < poses.length; i++) {
-      const q = computeLocalQuat(info, poses[i]);
+    const offset = canonical === 'UpperArm_L' ? armRollOffset : canonical === 'UpperArm_R' ? -armRollOffset : 0;
+    for (const [x, y, z] of poses) {
+      const q = computeLocalQuat(info, [x, y, z + offset]);
       values.push(q.x, q.y, q.z, q.w);
     }
     tracks.push(new THREE.QuaternionKeyframeTrack(`${info.bone.name}.quaternion`, times, values));
@@ -130,40 +136,140 @@ function buildClipFromKeyframes(
   return new THREE.AnimationClip(name, duration, tracks);
 }
 
+function buildWalkClip(bones: Map<string, BoneRestInfo>): THREE.AnimationClip {
+  const duration = 0.88;
+  const samples = 24;
+  const times = Array.from({ length: samples + 1 }, (_, index) => duration * index / samples);
+  const tracks = new Map<THREE.Object3D, number[]>();
+  const pelvis = bones.get('Pelvis')?.bone;
+  const pelvisRest = pelvis?.position.clone();
+  const pelvisUp = pelvis?.parent && pelvisRest
+    ? pelvis.parent.worldToLocal(pelvis.getWorldPosition(new THREE.Vector3()).addScaledVector(Y_AXIS, 0.024)).sub(pelvisRest)
+    : null;
+  const pelvisValues: number[] = [];
+
+  const arms = (['L', 'R'] as const).flatMap((side) => {
+    const shoulder = bones.get(`UpperArm_${side}`)?.bone;
+    const elbow = bones.get(`Forearm_${side}`)?.bone;
+    const wrist = bones.get(`Hand_${side}`)?.bone;
+    if (!shoulder || !elbow || !wrist) return [];
+    const elbowPosition = elbow.getWorldPosition(new THREE.Vector3());
+    const upper = elbowPosition.clone().sub(shoulder.getWorldPosition(new THREE.Vector3())).normalize();
+    const lower = wrist.getWorldPosition(new THREE.Vector3()).sub(elbowPosition).normalize();
+    return [{
+      side, shoulder, elbow, upper, lower,
+      shoulderRest: shoulder.getWorldQuaternion(new THREE.Quaternion()),
+      elbowRest: elbow.getWorldQuaternion(new THREE.Quaternion()),
+      outward: Math.sign(upper.x),
+    }];
+  });
+
+  function record(bone: THREE.Object3D, q: THREE.Quaternion): void {
+    bone.quaternion.copy(q);
+    const values = tracks.get(bone) ?? [];
+    values.push(q.x, q.y, q.z, q.w);
+    tracks.set(bone, values);
+  }
+
+  function poseBone(name: string, pose: WorldEulerPose): void {
+    const info = bones.get(name);
+    if (info) record(info.bone, computeLocalQuat(info, pose));
+  }
+
+  const toLocal = (bone: THREE.Object3D, orientation: THREE.Quaternion) =>
+    bone.parent
+      ? bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(orientation)
+      : orientation;
+
+  for (let frame = 0; frame <= samples; frame += 1) {
+    const phase = (frame % samples) * 2 * Math.PI / samples;
+    const stride = Math.cos(phase);
+    const sway = Math.sin(phase);
+    poseBone('Pelvis', [0.035, 0.08 * stride, 0.024 * sway]);
+    poseBone('Spine', [0.035, -0.045 * stride, -0.018 * sway]);
+    poseBone('Spine1', [0.025, -0.095 * stride, -0.012 * sway]);
+    poseBone('Head', [-0.025, 0.045 * stride, 0]);
+    if (pelvis && pelvisRest && pelvisUp) {
+      pelvis.position.copy(pelvisRest).addScaledVector(pelvisUp, sway * sway);
+      pelvisValues.push(pelvis.position.x, pelvis.position.y, pelvis.position.z);
+    }
+
+    for (const side of ['L', 'R'] as const) {
+      const step = phase + (side === 'L' ? 0 : Math.PI);
+      const reach = Math.cos(step);
+      const lift = Math.max(0, -Math.sin(step));
+      poseBone(`Thigh_${side}`, [-0.05 - 0.47 * reach - 0.13 * lift, 0, 0]);
+      poseBone(`Calf_${side}`, [0.13 + 0.68 * lift ** 2, 0, 0]);
+      poseBone(`Foot_${side}`, [0.04 - 0.17 * reach - 0.08 * lift, 0, 0]);
+    }
+
+    for (const arm of arms) {
+      // Target both segments in character space, so chest twist cannot rotate the swing out to the sides.
+      const step = phase + (arm.side === 'L' ? 0 : Math.PI);
+      const pitch = 0.43 * Math.cos(step) - 0.035;
+      const flex = 0.13 + 0.15 * (1 - Math.cos(step - 0.28)) / 2;
+      const upperDirection = new THREE.Vector3(arm.outward * 0.095, -Math.cos(pitch), -Math.sin(pitch)).normalize();
+      const lowerDirection = new THREE.Vector3(arm.outward * 0.075, -Math.cos(pitch - flex), -Math.sin(pitch - flex)).normalize();
+      const swing = new THREE.Quaternion().setFromUnitVectors(arm.upper, upperDirection);
+      record(arm.shoulder, toLocal(arm.shoulder, swing.clone().multiply(arm.shoulderRest)));
+      const elbowDirection = arm.lower.clone().applyQuaternion(swing);
+      const bend = new THREE.Quaternion().setFromUnitVectors(elbowDirection, lowerDirection);
+      record(arm.elbow, toLocal(arm.elbow, bend.multiply(swing).multiply(arm.elbowRest)));
+    }
+  }
+
+  for (const { bone, restLocal } of bones.values()) bone.quaternion.copy(restLocal);
+  if (pelvis && pelvisRest) pelvis.position.copy(pelvisRest);
+  const keyframes: THREE.KeyframeTrack[] = Array.from(tracks, ([bone, values]) =>
+    new THREE.QuaternionKeyframeTrack(`${bone.name}.quaternion`, times, values),
+  );
+  if (pelvis && pelvisValues.length) {
+    keyframes.push(new THREE.VectorKeyframeTrack(`${pelvis.name}.position`, times, pelvisValues));
+  }
+  return new THREE.AnimationClip('Walk', duration, keyframes);
+}
+
 /**
- * Synthesize clean, anatomically calibrated Idle / Walk / Jump AnimationClips
- * directly for standard 25-bone Craft humanoid skeletal meshes (such as 基础模型.glb).
+ * Synthesize Idle, Walk and Jump clips for humanoid rigs, including Mixamo bones.
  *
- * Coordinate convention verified against 基础模型.glb:
- * - UpperArm_L sits at -X, UpperArm_R at +X (character facing +Z)
+ * Coordinate convention for a character facing +Z:
  * - Downward limbs (UpperArm/Forearm/Thigh/Calf): rx < 0 swings forward (+Z), rx > 0 swings back (-Z)
  * - UpperArm_L: rz > 0 lowers arm from A-Pose toward body, rz < 0 raises arm upward
  * - UpperArm_R: rz < 0 lowers arm from A-Pose toward body, rz > 0 raises arm upward
  */
-export function synthesizeHumanoidClips(root: THREE.Object3D): SynthesizedClips | null {
+export function synthesizeHumanoidClips(root: THREE.Object3D, restArmDrop = 0): SynthesizedClips | null {
   const boneMap = collectBoneRestMap(root);
   if (boneMap.size < 6) {
     return null;
   }
 
-  // Detect left-arm side sign automatically so any humanoid rig lowers/raises arms correctly
-  let leftSideSign = -1;
-  const uaL = boneMap.get('UpperArm_L')?.bone;
-  const uaR = boneMap.get('UpperArm_R')?.bone;
-  if (uaL && uaR) {
-    const pL = new THREE.Vector3();
-    const pR = new THREE.Vector3();
-    uaL.getWorldPosition(pL);
-    uaR.getWorldPosition(pR);
-    leftSideSign = pL.x <= pR.x ? -1 : 1;
-  }
-  // When left arm is on -X (sign = -1), +rz lowers left arm & -rz lowers right arm.
-  const lowerL = -leftSideSign; // +1 for 基础模型.glb
-  const lowerR = leftSideSign; // -1 for 基础模型.glb
+  const lowerL = getLeftArmLoweringSign(boneMap);
+  const idle = buildIdleClip(boneMap, lowerL, restArmDrop);
+  const walk = buildWalkClip(boneMap);
+  const jump = buildJumpClip(boneMap, lowerL, restArmDrop);
+  return { idle, walk, jump, clips: [idle, walk, jump] };
+}
 
+export function synthesizeHumanoidIdleAndWalk(root: THREE.Object3D, restArmDrop: number) {
+  const bones = collectBoneRestMap(root);
+  return {
+    idle: buildIdleClip(bones, getLeftArmLoweringSign(bones), restArmDrop),
+    walk: buildWalkClip(bones),
+  };
+}
+
+function getLeftArmLoweringSign(bones: Map<string, BoneRestInfo>): number {
+  const left = bones.get('UpperArm_L')?.bone;
+  const right = bones.get('UpperArm_R')?.bone;
+  if (!left || !right) return 1;
+  return left.getWorldPosition(new THREE.Vector3()).x <= right.getWorldPosition(new THREE.Vector3()).x ? 1 : -1;
+}
+
+function buildIdleClip(boneMap: Map<string, BoneRestInfo>, lowerL: number, restArmDrop: number): THREE.AnimationClip {
+  const lowerR = -lowerL;
   // ── 1. IDLE (2.2s relaxed breathing + subtle pirate lookout) ──
   const idleTimes = [0, 0.55, 1.1, 1.65, 2.2];
-  const idle = buildClipFromKeyframes('Idle', 2.2, idleTimes, boneMap, {
+  return buildClipFromKeyframes('Idle', 2.2, idleTimes, boneMap, {
     Pelvis: [
       [0, 0, 0.015],
       [0.015, 0.03, 0],
@@ -248,115 +354,14 @@ export function synthesizeHumanoidClips(root: THREE.Object3D): SynthesizedClips 
       [0.09, 0, 0],
       [0.06, 0, 0],
     ],
-  });
+  }, lowerL * restArmDrop);
+}
 
-  // ── 2. WALK (0.72s brisk energetic party stride loop) ──
-  const walkTimes = [0, 0.18, 0.36, 0.54, 0.72];
-  const walk = buildClipFromKeyframes('Walk', 0.72, walkTimes, boneMap, {
-    Pelvis: [
-      [0.05, 0.14, 0.04],
-      [0.02, 0, 0],
-      [0.05, -0.14, -0.04],
-      [0.02, 0, 0],
-      [0.05, 0.14, 0.04],
-    ],
-    Spine: [
-      [0.08, -0.08, -0.03],
-      [0.05, 0, 0],
-      [0.08, 0.08, 0.03],
-      [0.05, 0, 0],
-      [0.08, -0.08, -0.03],
-    ],
-    Spine1: [
-      [0.06, -0.14, 0],
-      [0.03, 0, 0],
-      [0.06, 0.14, 0],
-      [0.03, 0, 0],
-      [0.06, -0.14, 0],
-    ],
-    Head: [
-      [-0.06, 0.08, 0],
-      [-0.03, 0, 0],
-      [-0.06, -0.08, 0],
-      [-0.03, 0, 0],
-      [-0.06, 0.08, 0],
-    ],
-    // Opposite arm & leg swing: at t=0 Left leg forward (-rx), Right arm forward (-rx), Left arm back (+rx)
-    UpperArm_L: [
-      [0.52, 0, lowerL * 0.56],
-      [0.0, 0, lowerL * 0.58],
-      [-0.58, 0, lowerL * 0.54],
-      [0.0, 0, lowerL * 0.58],
-      [0.52, 0, lowerL * 0.56],
-    ],
-    UpperArm_R: [
-      [-0.58, 0, lowerR * 0.54],
-      [0.0, 0, lowerR * 0.58],
-      [0.52, 0, lowerR * 0.56],
-      [0.0, 0, lowerR * 0.58],
-      [-0.58, 0, lowerR * 0.54],
-    ],
-    Forearm_L: [
-      [-0.22, 0, 0],
-      [-0.38, 0, 0],
-      [-0.56, 0, 0],
-      [-0.36, 0, 0],
-      [-0.22, 0, 0],
-    ],
-    Forearm_R: [
-      [-0.56, 0, 0],
-      [-0.36, 0, 0],
-      [-0.22, 0, 0],
-      [-0.38, 0, 0],
-      [-0.56, 0, 0],
-    ],
-    Thigh_L: [
-      [-0.60, 0, 0],
-      [-0.05, 0, 0],
-      [0.48, 0, 0],
-      [-0.22, 0, 0],
-      [-0.60, 0, 0],
-    ],
-    Thigh_R: [
-      [0.48, 0, 0],
-      [-0.22, 0, 0],
-      [-0.60, 0, 0],
-      [-0.05, 0, 0],
-      [0.48, 0, 0],
-    ],
-    Calf_L: [
-      [0.14, 0, 0],
-      [0.12, 0, 0],
-      [0.36, 0, 0],
-      [0.86, 0, 0],
-      [0.14, 0, 0],
-    ],
-    Calf_R: [
-      [0.36, 0, 0],
-      [0.86, 0, 0],
-      [0.14, 0, 0],
-      [0.12, 0, 0],
-      [0.36, 0, 0],
-    ],
-    Foot_L: [
-      [-0.14, 0, 0],
-      [0.0, 0, 0],
-      [0.24, 0, 0],
-      [-0.08, 0, 0],
-      [-0.14, 0, 0],
-    ],
-    Foot_R: [
-      [0.24, 0, 0],
-      [-0.08, 0, 0],
-      [-0.14, 0, 0],
-      [0.0, 0, 0],
-      [0.24, 0, 0],
-    ],
-  });
-
+function buildJumpClip(boneMap: Map<string, BoneRestInfo>, lowerL: number, restArmDrop: number): THREE.AnimationClip {
+  const lowerR = -lowerL;
   // ── 3. JUMP (0.76s dynamic crouch -> high arms-up airborne leap -> landing cushion) ──
   const jumpTimes = [0, 0.12, 0.34, 0.56, 0.76];
-  const jump = buildClipFromKeyframes('Jump', 0.76, jumpTimes, boneMap, {
+  return buildClipFromKeyframes('Jump', 0.76, jumpTimes, boneMap, {
     Pelvis: [
       [0.08, 0, 0],
       [-0.10, 0, 0],
@@ -457,7 +462,5 @@ export function synthesizeHumanoidClips(root: THREE.Object3D): SynthesizedClips 
       [-0.04, 0, 0],
       [-0.08, 0, 0],
     ],
-  });
-
-  return { idle, walk, jump, clips: [idle, walk, jump] };
+  }, lowerL * restArmDrop);
 }

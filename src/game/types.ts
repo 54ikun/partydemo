@@ -26,6 +26,7 @@ export type BoardTurnStep =
   | 'turn_end';
 
 export type BoardNodeType =
+  | 'path'
   | 'start'
   | 'key'
   | 'heal'
@@ -35,13 +36,12 @@ export type BoardNodeType =
   | 'reaper'
   | 'graveyard';
 
-export type EdgeMoveType = 'walk' | 'bridge' | 'cannon';
+export type EdgeMoveType = 'walk' | 'cannon';
 
 export interface BoardEdge {
   to: number;
   moveType: EdgeMoveType;
   keyCost?: number;
-  label?: string;
 }
 
 export interface BoardNode {
@@ -49,10 +49,12 @@ export interface BoardNode {
   x: number;
   y: number;
   z: number;
+  name: string;
   type: BoardNodeType;
-  island: 'main' | 'north' | 'east' | 'lagoon';
+  event?: string;
+  eventObject?: string;
+  amount: number;
   isWaterZone?: boolean;
-  pairedReaperId?: number;
   canSpawnChest: boolean;
   canSpawnWeaponCache: boolean;
   edges: BoardEdge[];
@@ -98,8 +100,6 @@ export interface PlayerTelemetry {
   minigamesLost: number;
 }
 
-export type HatStyle = 'pirate' | 'sailor' | 'crown' | 'bandana';
-
 export interface PlayerState {
   id: number;
   name: string;
@@ -107,8 +107,7 @@ export interface PlayerState {
   colorHex: string;
   colorNum: number;
   accentHex: string;
-  hat: HatStyle;
-  partyLook?: PartyLook;
+  partyLook: PartyLook;
   hp: number;
   maxHp: number;
   keys: number;
@@ -167,7 +166,7 @@ export interface ChoiceOption {
 }
 
 export interface ActivePrompt {
-  kind: 'branch' | 'chest' | 'reaper' | 'target';
+  kind: 'chest' | 'reaper' | 'target';
   title: string;
   subtitle: string;
   options: ChoiceOption[];
@@ -196,6 +195,7 @@ export interface GameSnapshot {
   weaponCacheNodeId: number;
   weaponCacheRespawnTurns: number;
   bloodTideTurns: number;
+  wormTurns: number;
   overviewCamera: boolean;
   minigameId: MinigameId | null;
   minigameTimeLeft: number;

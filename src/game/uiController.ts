@@ -1,10 +1,13 @@
+import { Vector3, type Camera } from 'three';
 import type { LobbyCharacterImages } from './lobbyCharacterImages';
+import { ORIGINAL_CHARACTER_IDS } from '../../ds/lobby-rules.mjs';
 import { PartyLobby } from './partyLobby';
 import type { UiStageHandle } from '../display/ui-stage';
 import type { OnlineLobbySnapshot, OnlinePartySystem } from '../multiplayer/onlinePartySystem';
-import { CHARACTER_COLOR_SWATCHES } from './assetSlots';
-import type { BoardController, ToastEvent } from './boardController';
+import { CHARACTER_COLOR_SWATCHES, ORIGINAL_CHARACTERS } from './assetSlots';
+import type { BoardController, BoardRouteChoice, ToastEvent } from './boardController';
 import { ITEMS_CATALOG, MATCH_PRESETS } from './config';
+import type { MinigameTouchControl } from './minigameEngine';
 import { sound } from './sound';
 import type { GameSnapshot, MainMenuView, PlayerState } from './types';
 
@@ -55,21 +58,33 @@ export class UiController {
 
   private readonly titleOverlay: HTMLDivElement;
   private readonly modalContainer: HTMLDivElement;
+  private readonly routeLayer: HTMLDivElement;
+  private routeChoices: readonly BoardRouteChoice[] = [];
+  private routeButtons: HTMLButtonElement[] = [];
+  private readonly projectedRouteChoice = new Vector3();
   private readonly minigameBanner: HTMLDivElement;
   private readonly minigameHud: HTMLDivElement;
   private readonly minigameName: HTMLSpanElement;
   private readonly minigameTime: HTMLSpanElement;
   private readonly minigameAlive: HTMLSpanElement;
   private readonly minigameTip: HTMLDivElement;
+  private readonly minigameTouch: HTMLDivElement | null;
+  private readonly touchReleases = new Map<number, () => void>();
   private readonly resultOverlay: HTMLDivElement;
   private readonly podiumOverlay: HTMLDivElement;
 
   private lastSignature = '';
   private lastMenuView: MainMenuView = 'home';
-  private modelPathDraft = '';
-  private activeLocalBlobUrl = '';
 
-  constructor(ui: UiStageHandle, controller: BoardController, onlineParty: OnlinePartySystem, characterImages: LobbyCharacterImages) {
+  constructor(
+    ui: UiStageHandle,
+    controller: BoardController,
+    onlineParty: OnlinePartySystem,
+    characterImages: LobbyCharacterImages,
+    private readonly openSettings: () => void,
+    private readonly setMuted: (muted: boolean) => void,
+    private readonly touch: boolean,
+  ) {
     this.controller = controller;
     this.onlineParty = onlineParty;
     this.partyLobby = new PartyLobby(onlineParty, characterImages, (match,saved) => controller.launchLocalLobby(match,saved), () => controller.setMenuView('home'));
@@ -77,6 +92,11 @@ export class UiController {
     this.panelLayer = ui.layer('panel');
     this.modalLayer = ui.layer('modal');
     this.toastLayer = ui.layer('toast');
+    this.routeLayer = document.createElement('div');
+    this.routeLayer.className = 'pp-route-markers';
+    this.routeLayer.setAttribute('role', 'group');
+    this.routeLayer.setAttribute('aria-label', '棋盘岔路');
+    ui.root.append(this.routeLayer);
 
     // 1. Top HUD Bar (round + 4 player cards + camera toggle + home button)
     this.topBar = document.createElement('div');
@@ -98,13 +118,19 @@ export class UiController {
         <span class="pp-mg-stat"></span>
       </div>
       <div class="pp-mg-tip"></div>
+      <button type="button" class="pp-tool-btn pp-mg-settings">设置</button>
     `;
     this.minigameName = this.minigameHud.querySelector<HTMLSpanElement>('.pp-mg-name')!;
     const stats = this.minigameHud.querySelectorAll<HTMLSpanElement>('.pp-mg-stat');
     this.minigameTime = stats[0];
     this.minigameAlive = stats[1];
     this.minigameTip = this.minigameHud.querySelector<HTMLDivElement>('.pp-mg-tip')!;
+    this.minigameHud.querySelector('.pp-mg-settings')!.addEventListener('click', () => {
+      this.releaseMinigameTouch();
+      this.openSettings();
+    });
     this.hudLayer.append(this.minigameHud);
+    this.minigameTouch = touch ? this.createMinigameTouch(ui.root) : null;
 
     // 4. On-demand loading overlay; values come from completed preparation stages.
     this.bootOverlay = document.createElement('div');
@@ -214,9 +240,54 @@ export class UiController {
 
   public joinLobbySeat(): void { this.partyLobby.joinFromKeyboard(); }
 
+  private createMinigameTouch(root: HTMLElement): HTMLDivElement {
+    const controls = document.createElement('div');
+    controls.className = 'pp-minigame-touch';
+    controls.hidden = true;
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', '小游戏触控');
+    controls.innerHTML = `
+      <div class="pp-minigame-dpad">
+        <button type="button" data-control="up" aria-label="上移">↑</button>
+        <button type="button" data-control="left" aria-label="左移">←</button>
+        <button type="button" data-control="down" aria-label="下移">↓</button>
+        <button type="button" data-control="right" aria-label="右移">→</button>
+      </div>
+      <button type="button" data-control="jump">跳跃</button>
+    `;
+    for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
+      const control = button.dataset.control as MinigameTouchControl;
+      button.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0 || button.hasAttribute('data-held') || controls.hidden) return;
+        event.preventDefault();
+        const minigame = this.controller.minigame;
+        button.setPointerCapture(event.pointerId);
+        button.setAttribute('data-held', '');
+        minigame.setTouchControl(control, true);
+        this.touchReleases.set(event.pointerId, () => {
+          minigame.setTouchControl(control, false);
+          button.removeAttribute('data-held');
+          this.touchReleases.delete(event.pointerId);
+        });
+      });
+      const release = (event: PointerEvent) => this.touchReleases.get(event.pointerId)?.();
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+      button.addEventListener('lostpointercapture', release);
+    }
+    root.append(controls);
+    window.addEventListener('blur', this.releaseMinigameTouch);
+    return controls;
+  }
+
+  private readonly releaseMinigameTouch = () => {
+    for (const release of this.touchReleases.values()) release();
+  };
+
   public render(): void {
     const snap = this.controller.getSnapshot();
     const prompt = this.controller.getActivePrompt();
+    this.syncRouteChoices(this.controller.getRouteChoices());
     this.syncMultiplayerPolling(snap.phase, snap.menuView);
     const mpSnap = this.onlineParty.getSnapshot();
     const previewState = this.controller.getPreviewState();
@@ -227,11 +298,13 @@ export class UiController {
     // Update minigame live timer separately to avoid heavy DOM rebuild every frame
     if (snap.phase === 'minigame_play') {
       const title = snap.minigameId === 'cannon_circle' ? '加农炮圈' : '碎裂方块';
-      const tip =
+      const tip = this.touch ? '' :
         snap.minigameId === 'cannon_circle'
           ? 'WASD/方向键躲避炮弹 · Space 跳跃翻越'
           : 'WASD/方向键寻找稳固白砖 · Space 跨缝跳跃';
       this.minigameHud.className = 'pp-mg-hud';
+      this.minigameTip.hidden = this.touch;
+      if (this.minigameTouch) this.minigameTouch.hidden = false;
       const texts: [HTMLElement, string][] = [
         [this.minigameName, `\u{1F3AF} ${title}`],
         [this.minigameTime, `\u23F1 ${snap.minigameTimeLeft.toFixed(1)}s`],
@@ -243,6 +316,10 @@ export class UiController {
       }
     } else {
       this.minigameHud.className = 'pp-mg-hud hidden';
+      if (this.minigameTouch && !this.minigameTouch.hidden) {
+        this.minigameTouch.hidden = true;
+        this.releaseMinigameTouch();
+      }
     }
 
     const fullPlayers = this.controller.getPlayers();
@@ -257,6 +334,7 @@ export class UiController {
       lastDiceValue: snap.lastDiceValue,
       remainingSteps: snap.remainingSteps,
       bloodTideTurns: snap.bloodTideTurns,
+      wormTurns: snap.wormTurns,
       overviewCamera: snap.overviewCamera,
       players: snap.players,
       playerColors: fullPlayers.map((p) => p.colorHex),
@@ -266,20 +344,7 @@ export class UiController {
       mgStandings: snap.minigameStandings.length,
       winnerId: snap.winnerId,
       mp: snap.menuView === 'multiplayer' || snap.menuView === 'home' ? mpSnap : mpSnap.checkStatus,
-      preview:
-        snap.menuView === 'model_lab' || snap.menuView === 'home' || snap.menuView === 'singleplayer'
-          ? {
-              loading: previewState.loading,
-              error: previewState.error,
-              rotationDeg: previewState.rotationDeg,
-              tintColor: previewState.tintColor,
-              colorTintEnabled: previewState.colorTintEnabled,
-              activeClipIndex: previewState.activeClipIndex,
-              appliedPath: previewState.appliedPath,
-              configuredBasePath: previewState.configuredBasePath,
-              report: previewState.report,
-            }
-          : previewState.appliedPath,
+      preview: snap.menuView === 'model_lab' ? previewState : previewState.colorTintEnabled,
     });
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
@@ -308,6 +373,45 @@ export class UiController {
     }
   }
 
+  private syncRouteChoices(choices: readonly BoardRouteChoice[]): void {
+    if (choices === this.routeChoices || (!choices.length && !this.routeChoices.length)) return;
+    this.routeChoices = choices;
+    this.routeButtons = choices.map((choice, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.hidden = true;
+      button.className = `pp-route-marker${choice.paid ? ' pp-route-paid' : ''}`;
+      button.dataset.boardRoute = String(index);
+      button.setAttribute('aria-label', choice.label);
+      button.setAttribute('aria-keyshortcuts', String(index + 1));
+      const glyph = document.createElement('span');
+      glyph.className = 'pp-route-glyph';
+      glyph.textContent = String(index + 1);
+      button.append(glyph);
+      if (!choice.edge || choice.paid) {
+        const label = document.createElement('span');
+        label.className = 'pp-route-label';
+        label.textContent = choice.label;
+        button.append(label);
+      }
+      button.addEventListener('click', () => this.controller.chooseBoardRoute(index));
+      return button;
+    });
+    this.routeLayer.replaceChildren(...this.routeButtons);
+  }
+
+  public updateBoardMarkers(camera: Camera, width: number, height: number): void {
+    for (const [index, button] of this.routeButtons.entries()) {
+      const projected = this.projectedRouteChoice.copy(this.routeChoices[index].position);
+      projected.y += 0.3;
+      projected.project(camera);
+      const x = (projected.x + 1) * width / 2;
+      const y = (1 - projected.y) * height / 2;
+      button.hidden = projected.z < -1 || projected.z > 1 || x < 10 || x > width - 10 || y < 10 || y > height - 10;
+      if (!button.hidden) button.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+    }
+  }
+
   // ═══════════════════════════════════════════════════════════
   //  MAIN MENU SHELL (HOME / SINGLEPLAYER / CREATE ROOM / MODEL LAB / RULES)
   // ═══════════════════════════════════════════════════════════
@@ -329,6 +433,7 @@ export class UiController {
     this.partyLobby.unbind(this.titleOverlay);
     const topRightTools = `
       <div class="pp-menu-top-tools">
+        <button id="btn-menu-settings" class="pp-mini-tool-btn">设置</button>
         <button id="btn-toggle-mute" class="pp-mini-tool-btn">${sound.muted ? '🔇 音效已静音' : '🔊 音效开启'}</button>
       </div>
     `;
@@ -358,11 +463,10 @@ export class UiController {
     `;
 
     // Bind top-right utility buttons
+    this.titleOverlay.querySelector('#btn-menu-settings')?.addEventListener('click', this.openSettings);
     this.titleOverlay.querySelector('#btn-toggle-mute')?.addEventListener('click', () => {
-      sound.muted = !sound.muted;
+      this.setMuted(!sound.muted);
       if (!sound.muted) sound.click();
-      this.lastSignature = '';
-      this.render();
     });
 
     // Bind active sub-view interactions
@@ -387,23 +491,7 @@ export class UiController {
     previewState: ReturnType<BoardController['getPreviewState']>,
   ): string {
     const mpBadge = getOnlineStatusBadge(mpSnap);
-    const shortModelName = (p: string) => {
-      let decoded = p;
-      try {
-        decoded = decodeURIComponent(p);
-      } catch {
-        decoded = p;
-      }
-      const clean = decoded.replace(/\\/g, '/').split('?')[0].trim();
-      const segs = clean.split('/').filter(Boolean);
-      return segs.length > 0 ? segs[segs.length - 1] : clean;
-    };
-    const tintLabel = previewState.colorTintEnabled ? '四色区分' : '原色素体';
-    const activeModelText = previewState.appliedPath
-      ? `试穿中：${escapeHtml(shortModelName(previewState.appliedPath))}（${tintLabel}）`
-      : previewState.configuredBasePath
-        ? `${escapeHtml(shortModelName(previewState.configuredBasePath))} · Idle/Walk/Jump · ${tintLabel}`
-        : '内置写实海盗（支持外部骨骼热替换）';
+    const tintLabel = previewState.colorTintEnabled ? '阵营着色' : '原色';
 
     return `
       <div class="pp-menu-header">
@@ -435,7 +523,7 @@ export class UiController {
           <span class="pp-nav-icon">🦴</span>
           <span class="pp-nav-copy">
             <b>骨骼模型检视台</b>
-            <small>检测资源库「角色」文件夹骨骼模型、动画与 1.88m 比例</small>
+            <small>预览四款角色的动作与配色</small>
           </span>
           <span class="pp-nav-arrow">›</span>
         </button>
@@ -452,8 +540,8 @@ export class UiController {
 
       <div class="pp-menu-footer">
         <div class="pp-meta-line"><span>🏆 图板 / 迷你游戏</span><b>4–8 个席位</b></div>
-        <div class="pp-meta-line"><span>🦴 角色模型</span><b>${activeModelText}</b></div>
-        <div class="pp-menu-tip">棋盘内 E 切换全局视角 · 拖拽旋转镜头</div>
+        <div class="pp-meta-line"><span>🦴 角色模型</span><b>四款原版角色 · ${tintLabel}</b></div>
+        <div class="pp-menu-tip">${this.touch ? '点击全局视角 · 单指拖动 · 双指缩放' : '点击全局视角或按 E 切换'}</div>
       </div>
     `;
   }
@@ -839,14 +927,6 @@ export class UiController {
   }
 
   private buildModelLabHtml(preview: ReturnType<BoardController['getPreviewState']>): string {
-    const rawDraft = this.modelPathDraft || preview.configuredBasePath || '';
-    let decodedDraft = rawDraft;
-    try {
-      decodedDraft = decodeURIComponent(rawDraft);
-    } catch {
-      decodedDraft = rawDraft;
-    }
-    const inputVal = escapeHtml(decodedDraft);
     const rotButtons = [0, 90, 180, 270]
       .map(
         (deg) => `
@@ -855,30 +935,28 @@ export class UiController {
       )
       .join('');
 
-    let reportBlock = `
-      <div class="pp-lab-guide">
-        <b>✅ 游戏已原生支持 Craft 骨骼模型（SkeletalMesh / GLB）</b>
-        <p>你在 Craft 资源库根目录 <code>角色</code> 文件夹导入的基础骨骼模型，可直接通过 <code>characterBase</code> 槽位接入游戏：自动按 <b>1.88m</b> 真实身高归一化接地、自动用 <code>SkeletonUtils.clone</code> 独立实例化骨骼、并自动绑定 <code>Idle / Walk</code> 动画。</p>
-        <p class="pp-lab-hint">在上方填入 <code>角色/你的模型文件名.glb</code>（或点「选择本地 GLB」），即可在 3D 检视台查看模型的身高、朝向与骨骼数量。</p>
-      </div>
-    `;
+    let reportBlock = '<p class="pp-lab-hint">选择角色查看骨骼和动作。</p>';
 
     if (preview.loading) {
-      reportBlock = `<div class="pp-empty-box">⏳ 正在通过 Craft GLB 管线解析骨骼、蒙皮与动画轨道…</div>`;
+      reportBlock = '<div class="pp-empty-box">正在加载模型、骨骼与动作…</div>';
     } else if (preview.error) {
       reportBlock = `
         <div class="pp-mp-alert-card">
           <b>❌ 加载失败</b>
           <p>${escapeHtml(preview.error)}</p>
-          <p class="pp-lab-hint">请确认文件名与扩展名准确（如 <code>角色/xxx.glb</code> 或完整 CDN 地址），或在本地直接选择 <code>.glb</code> 文件试看。</p>
+          <p class="pp-lab-hint">重新选择角色可重试加载。</p>
         </div>
       `;
     } else if (preview.report) {
       const r = preview.report;
       const animTagMap: Record<string, string> = {
-        Idle: '待机 Idle',
-        Walk: '行走 Walk',
-        Jump: '跳跃 Jump',
+        Idle: '待机',
+        Walk: '棋盘行走',
+        DiceJump: '掷骰跳',
+        Running: '小游戏跑步',
+        Jump: '小游戏跳跃',
+        ShootShotgunAsIdle: '持道具',
+        ShootShotgun: '使用道具',
       };
       const clipsHtml =
         r.animationNames.length > 0
@@ -916,10 +994,7 @@ export class UiController {
       `;
 
       reportBlock = `
-        <div class="pp-lab-report ${r.usableInGame ? 'ok' : 'bad'}">
-          <div class="pp-lab-verdict">
-            ${r.usableInGame ? '✅ 结论：游戏内完全可以使用（25 骨 Idle/Walk/Jump 已挂载）' : '⚠️ 结论：未检测到可渲染网格'}
-          </div>
+        <div class="pp-lab-report ok">
           <div class="pp-lab-metrics">
             <span>网格：<b>${r.meshCount}</b></span>
             <span>蒙皮 SkinnedMesh：<b>${r.skinnedMeshCount}</b></span>
@@ -928,29 +1003,19 @@ export class UiController {
             <span>原尺寸：<b>${r.originalSize.join(' × ')}</b></span>
             <span>归一化：<b>${r.normalizedHeight}m</b></span>
           </div>
-          <ul class="pp-lab-notes">
-            ${r.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}
-          </ul>
           ${clipsHtml}
           ${previewSwatchesHtml}
           <div class="pp-btn-row" style="margin-top:10px">
-            <button id="btn-apply-party-model" class="pp-primary-btn compact" ${r.usableInGame ? '' : 'disabled'}>
-              🏴‍☠️ 试穿到当前派对角色
-            </button>
-            <button id="btn-clear-preview" class="pp-secondary-btn inline">清除检视台</button>
+            <button id="btn-apply-party-model" class="pp-primary-btn compact">用作我的单机角色</button>
           </div>
         </div>
       `;
     }
 
-    const activeOverrideBar = preview.appliedPath
-      ? `
-        <div class="pp-lab-applied-bar">
-          <span>当前派对角色已试穿自定义模型</span>
-          <button id="btn-reset-party-model" class="pp-mini-tool-btn">恢复内置海盗</button>
-        </div>
-      `
-      : '';
+    const originalPresets = ORIGINAL_CHARACTER_IDS.map(id => {
+      const active = preview.report?.model === id;
+      return `<button type="button" class="pp-rot-btn ${active ? 'active' : ''}" data-character-model="${id}" aria-pressed="${active}">${ORIGINAL_CHARACTERS[id].label}</button>`;
+    }).join('');
 
     return `
       <div class="pp-sub-head">
@@ -958,27 +1023,18 @@ export class UiController {
         <h2>🦴 骨骼模型检视与兼容性验证</h2>
       </div>
 
-      <div class="pp-lab-input-row">
-        <input
-          id="input-model-path"
-          class="pp-text-input"
-          type="text"
-          value="${inputVal}"
-          placeholder="输入资源库路径（如 角色/BaseCharacter.glb）或模型 URL"
-        />
-        <button id="btn-load-model" class="pp-primary-btn compact">🔍 加载检测</button>
+      <div class="pp-lab-toolbar" role="group" aria-label="原版角色模型">
+        <span>原版角色</span>
+        ${originalPresets}
       </div>
 
       <div class="pp-lab-toolbar">
-        <button id="btn-pick-local-model" class="pp-secondary-btn inline">📂 选择本地 .glb / .gltf 试看</button>
-        <input id="file-local-model" type="file" accept=".glb,.gltf" class="hidden" />
         <div class="pp-rot-group">
-          <span>朝向校准：</span>
+          <span>旋转角色</span>
           ${rotButtons}
         </div>
       </div>
 
-      ${activeOverrideBar}
       ${reportBlock}
     `;
   }
@@ -988,43 +1044,11 @@ export class UiController {
       this.controller.setMenuView('home');
     });
 
-    const inputEl = this.titleOverlay.querySelector<HTMLInputElement>('#input-model-path');
-    inputEl?.addEventListener('input', () => {
-      this.modelPathDraft = inputEl.value;
-    });
-    inputEl?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const val = inputEl.value.trim();
-        this.modelPathDraft = val;
-        if (val) void this.controller.loadPreviewModel(val);
-      }
-    });
-
-    this.titleOverlay.querySelector('#btn-load-model')?.addEventListener('click', () => {
-      const val = (inputEl?.value ?? this.modelPathDraft).trim();
-      this.modelPathDraft = val;
-      if (!val) {
-        this.pushToast({ text: '请先输入资源库路径（如 角色/模型名.glb）或选择本地文件', tone: 'danger' });
-        return;
-      }
-      sound.click();
-      void this.controller.loadPreviewModel(val);
-    });
-
-    const fileInput = this.titleOverlay.querySelector<HTMLInputElement>('#file-local-model');
-    this.titleOverlay.querySelector('#btn-pick-local-model')?.addEventListener('click', () => {
-      fileInput?.click();
-    });
-    fileInput?.addEventListener('change', () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
-      if (this.activeLocalBlobUrl) {
-        URL.revokeObjectURL(this.activeLocalBlobUrl);
-      }
-      this.activeLocalBlobUrl = URL.createObjectURL(file);
-      this.modelPathDraft = file.name;
-      void this.controller.loadPreviewModel(this.activeLocalBlobUrl);
+    this.titleOverlay.querySelectorAll<HTMLButtonElement>('[data-character-model]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const model = ORIGINAL_CHARACTER_IDS.find(id => id === btn.dataset.characterModel);
+        if (model) void this.controller.loadPreviewModel(model);
+      });
     });
 
     this.titleOverlay.querySelectorAll<HTMLButtonElement>('[data-rot]').forEach((btn) => {
@@ -1054,14 +1078,10 @@ export class UiController {
     });
 
     this.titleOverlay.querySelector('#btn-apply-party-model')?.addEventListener('click', () => {
-      this.controller.applyPreviewModelToParty();
-    });
-    this.titleOverlay.querySelector('#btn-reset-party-model')?.addEventListener('click', () => {
-      this.controller.resetPartyCharacterModel();
-    });
-    this.titleOverlay.querySelector('#btn-clear-preview')?.addEventListener('click', () => {
-      sound.click();
-      this.controller.clearPreviewModel(true);
+      const model = this.controller.getPreviewState().report?.model;
+      if (!model) return;
+      this.partyLobby.setLocalModel(model);
+      this.controller.setMenuView('local_lobby');
     });
   }
 
@@ -1129,26 +1149,28 @@ export class UiController {
       .join('');
 
     const tideBadge = snap.bloodTideTurns > 0 ? `<span class="pp-alert-pill">🌊 血潮 ${snap.bloodTideTurns} 回合</span>` : '';
+    const wormBadge = snap.wormTurns > 0 ? `<span class="pp-alert-pill">沙虫出没</span>` : '';
 
     this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
         <span class="pp-round-main">第 ${snap.round}/${snap.maxRounds} 回合</span>
         <span class="pp-round-sub">目标 🏆${snap.targetGoblets} · 开箱 🔑40</span>
-        ${tideBadge}
+        ${tideBadge}${wormBadge}
       </div>
       <div class="pp-players-row">${cards}</div>
       <div class="pp-top-actions">
-        <button id="btn-overview" class="pp-tool-btn">
-          ${snap.overviewCamera ? '🎥 跟随镜头 (E)' : '🗺️ 全局视角 (E)'}
-        </button>
+        <button id="btn-overview" class="pp-tool-btn" aria-pressed="${snap.overviewCamera}">${snap.overviewCamera ? '跟随镜头' : '全局视角'}</button>
+        <button id="btn-board-settings" class="pp-tool-btn subtle">设置</button>
         <button id="btn-back-home" class="pp-tool-btn subtle">🏠 主菜单</button>
+        ${snap.overviewCamera ? `<span class="pp-map-controls">${this.touch ? '单指拖动 · 双指缩放' : '拖动 / 方向键平移 · 滚轮缩放'}</span>` : ''}
       </div>
     `;
 
     this.topBar.querySelector('#btn-overview')?.addEventListener('click', () => {
       this.controller.toggleOverviewCamera();
     });
+    this.topBar.querySelector('#btn-board-settings')?.addEventListener('click', this.openSettings);
     this.topBar.querySelector('#btn-back-home')?.addEventListener('click', () => {
       this.controller.returnToMainMenu();
     });
@@ -1190,6 +1212,8 @@ export class UiController {
         statusText = human.nukeTurns > 0 ? '☢️ 核废料污染中（本回合禁用道具），请直接掷骰！' : '轮到你行动：可先用 1 件道具，或直接掷骰！';
       } else if (snap.turnStep === 'moving') {
         statusText = `正在前进 · 剩余 ${snap.remainingSteps} 步`;
+      } else if (snap.turnStep === 'branch_choice') {
+        statusText = `点击棋盘上的路线标记 · 剩余 ${snap.remainingSteps} 步`;
       } else {
         statusText = '动作结算中...';
       }
@@ -1202,7 +1226,7 @@ export class UiController {
       <div class="pp-dock-body">
         <div class="pp-items-strip">${itemButtons}</div>
         <button id="btn-roll-dice" class="pp-roll-btn" ${isHumanAction ? '' : 'disabled'}>
-          🎲 掷骰前进 <small>(Space)</small>
+          🎲 掷骰前进 ${this.touch ? '' : '<small>(Space)</small>'}
         </button>
       </div>
     `;
@@ -1261,15 +1285,14 @@ export class UiController {
   private renderMinigameIntro(mgId: ReturnType<BoardController['getSnapshot']>['minigameId']): void {
     const isCannon = mgId === 'cannon_circle';
     const title = isCannon ? '💣 回合末小游戏：加农炮圈' : '🧱 回合末小游戏：碎裂方块';
-    const desc = isCannon
-      ? '四周 8 门海盗加农炮即将齐射！用 WASD/方向键 灵巧走位，按 Space 跳起躲避炮弹，存活最久即获胜！'
-      : '脚下 5×5 石板随时变红震颤坠海！观察稳固白砖快速奔跑，按 Space 跨越缺口，存活到最后即获胜！';
+    const goal = isCannon ? '绕开四周加农炮发射的炮弹。' : '注意变红的石板，跳过坠海留下的缺口。';
+    const controls = this.touch ? '左侧方向键移动，右侧按钮跳跃。' : 'WASD 或方向键移动，Space 跳跃。';
 
     this.minigameBanner.innerHTML = `
       <div class="pp-modal-card">
         <div class="pp-badge">${this.controller.getSnapshot().matchMode === 'mini' ? '全员 3D 乱斗 · 争夺本局胜利' : '全员 3D 乱斗 · 决定下回合行动顺位'}</div>
         <h2 class="pp-modal-title">${title}</h2>
-        <p class="pp-modal-sub">${desc}</p>
+        <p class="pp-modal-sub">${goal}${controls}坚持到最后即可获胜。</p>
         <button id="btn-minigame-start" class="pp-primary-btn">🔥 立即开战</button>
       </div>
     `;
@@ -1363,17 +1386,17 @@ export class UiController {
 
   public dispose(): void {
     this.onlineParty.closeLobby();
-    if (this.activeLocalBlobUrl) {
-      URL.revokeObjectURL(this.activeLocalBlobUrl);
-      this.activeLocalBlobUrl = '';
-    }
     this.topBar.remove();
     this.bottomDock.remove();
     this.bootOverlay.remove();
     this.titleOverlay.remove();
     this.modalContainer.remove();
+    this.routeLayer.remove();
     this.minigameBanner.remove();
     this.minigameHud.remove();
+    this.minigameTouch?.remove();
+    this.releaseMinigameTouch();
+    window.removeEventListener('blur', this.releaseMinigameTouch);
     this.resultOverlay.remove();
     this.podiumOverlay.remove();
   }

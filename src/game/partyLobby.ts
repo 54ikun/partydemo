@@ -1,5 +1,7 @@
 import type { CharacterView, LobbyCharacterImages } from './lobbyCharacterImages';
-import { CAPE_IDS, COLORS, DEFAULT_RULES, RULE_GROUPS, cleanName, normalizeLook, normalizeRules, roomCanStart, type PartyLook, type PartyRules } from '../../ds/lobby-rules.mjs';
+import { CAPE_IDS, COLORS, DEFAULT_RULES, ORIGINAL_CHARACTER_IDS, RULE_GROUPS, cleanName, normalizeLook, normalizeRules, roomCanStart, type PartyLook, type PartyRules } from '../../ds/lobby-rules.mjs';
+import { ORIGINAL_CHARACTERS } from './assetSlots';
+import { BOARD_MAPS, boardAssetUrl } from './boardMaps';
 import type { OnlinePartySystem, OnlineRoomView } from '../multiplayer/onlinePartySystem';
 import { readCheckpoint, type LobbyMatch, type MatchCheckpoint, type PartySeat } from './lobbyState';
 
@@ -8,7 +10,7 @@ export function esc(value: unknown): string {
 }
 const robotNames = ['铁牙','蓝浪','金冠','翠影','霜刃','星尘','火舵','浪客'];
 const difficulties = ['简单','普通','困难'];
-const MAPS = { pirate:['海盗天堂','启航前往海盗主题的地图！适合 4–8 位玩家。'], wreck:['沉船航线','在沉船周围抢占捷径与道具。适合 4–8 位玩家。'] } as const;
+const ONLINE_MAPS = { pirate: { name: '海盗天堂', description: '启航前往海盗主题的地图。' }, wreck: { name: '沉船航线', description: '在沉船周围抢占捷径与道具。' } } as const;
 const mapArt = `<svg viewBox="0 0 360 130" aria-hidden="true"><path d="M0 0h360v130H0z" fill="#274c66"/><path d="M0 98q90-63 180-33t180-32v97H0z" fill="#347b8b"/><path d="m32 88 54-37 55 7 16 29-29 28-81-6Zm144-57 46-18 65 13 13 38-34 22-62-8Zm111 58 39-23 34 10v44l-44 5z" fill="#d5ab7b"/><path d="m40 82 45-29 50 8 9 22-39 21-54-7zm144-54 41-12 59 12 7 25-36 19-47-8zm108 58 35-18 33 11v32l-45 9z" fill="#769a78"/><path d="m68 85 40-6 40 10 37-31 36-15 39 6 44 49 35-4" fill="none" stroke="#fff0b6" stroke-width="3" stroke-dasharray="4 7"/><path d="m217 37 6 12 13 2-9 9 2 13-12-6-12 6 2-13-9-9 13-2z" fill="#ffd469" transform="translate(0 -12)"/></svg>`;
 
 const VIEW_LABEL: Record<CharacterView,string> = {front:'正面',side:'侧面',back:'背面'};
@@ -27,10 +29,16 @@ export class PartyLobby {
   private status='';
   private customView: CharacterView = 'front';
   private readonly backSeats = new Set<number>();
+  private portraitRequests: Promise<string>[] = [];
   public constructor(private readonly online:OnlinePartySystem, private readonly images:LobbyCharacterImages, private readonly launch:(match:LobbyMatch, checkpoint?:MatchCheckpoint)=>void, private readonly home:()=>void) {}
   public enterLocal():void {
     if (!this.local.some(p=>p.self)) { const free=Array.from({length:this.rules.maxPlayers},(_,i)=>i).find(i=>!this.local.some(p=>p.slot===i)); if(free!==undefined)this.sit(free); }
     this.status='';this.modal=null;
+  }
+  public setLocalModel(model: PartyLook['model']): void {
+    this.profile.look = {...this.profile.look, model};
+    const self = this.local.find(seat => seat.self);
+    if (self) self.look = this.profile.look;
   }
   public joinFromKeyboard():void {
     if (!this.root?.querySelector('.pl-room') || this.modal) return;
@@ -68,7 +76,22 @@ export class PartyLobby {
     if(!canKeepStatus) { this.modal=null;this.draft=null;this.chatOpen=false;this.chatDraft='';this.status='';this.backSeats.clear(); }
     this.root=root; this.room=room;
     root.classList.add('pl-room-shell');
+    this.portraitRequests = [];
     root.innerHTML=this.html();
+    for (const target of root.querySelectorAll<HTMLElement>('[data-portrait]')) {
+      void this.portraitRequests[Number(target.dataset.portrait)].then(src => {
+        if (!src || !target.isConnected) return;
+        const img = new Image();
+        img.src = src;
+        img.alt = `角色全身 · ${VIEW_LABEL[target.dataset.view as CharacterView]}`;
+        img.draggable = false;
+        target.replaceChildren(img);
+      }).catch(error => {
+        if (target.isConnected) target.textContent = '角色预览加载失败';
+        console.warn('角色预览渲染失败', error);
+      });
+    }
+    this.portraitRequests = [];
     root.onclick=(event)=>{
       const btn=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-pl]');
       if(btn && !btn.disabled) this.action(btn.dataset.pl!,btn.dataset.arg);
@@ -129,7 +152,15 @@ export class PartyLobby {
       this.draft.look.cape=CAPE_IDS[(Math.max(0,previous)+delta+CAPE_IDS.length)%CAPE_IDS.length];
       this.customView='back';
     }
-    if(action==='tweak'&&this.draft){const key=first as Exclude<keyof PartyLook,'cape'>;const mod={color:8,goggles:3,body:3,hat:4}[key];if(mod)this.draft.look[key]=(this.draft.look[key]+delta+mod)%mod;}
+    if(action==='tweak'&&this.draft&&(first==='color'||first==='hat')){
+      const count = first==='color' ? COLORS.length : 4;
+      this.draft.look[first] = (this.draft.look[first]+delta+count)%count;
+    }
+    if(action==='model'&&this.draft&&this.modal==='customize'){
+      const current = ORIGINAL_CHARACTER_IDS.indexOf(this.draft.look.model);
+      const count = ORIGINAL_CHARACTER_IDS.length;
+      this.draft.look.model = ORIGINAL_CHARACTER_IDS[(current+index+count)%count];
+    }
     if(action==='apply'&&this.draft){
       const value={name:cleanName(this.draft.name),look:normalizeLook(this.draft.look,this.draft.slot)};
       if(this.room)this.online.sendLobby('lobby_profile',{slot:this.draft.slot,...value}); else {
@@ -159,6 +190,10 @@ export class PartyLobby {
   }
   private figure(look:PartyLook, view:CharacterView, cls:string):string {
     const src=this.images.get(look,view);
+    if (typeof src !== 'string') {
+      const request = this.portraitRequests.push(src) - 1;
+      return `<div class="${cls}" data-view="${view}" data-portrait="${request}"></div>`;
+    }
     return `<div class="${cls}" data-view="${view}">${src?`<img src="${src}" alt="角色全身 · ${VIEW_LABEL[view]}" draggable="false">`:''}</div>`;
   }
   private html():string {
@@ -174,9 +209,11 @@ export class PartyLobby {
       return `<article ${attrs}><div class="pl-card-index">${String(i+1).padStart(2,'0')}</div><span class="pl-chip">${p.self?'你':p.bot?'AI':'玩家'}</span>${this.figure(p.look,this.backSeats.has(i)?'back':'front','pl-figure')}${this.btn('card-view',this.backSeats.has(i)?'看正面':'看背面',String(i),false,'pl-view-btn')}<strong title="${esc(p.name)}">${esc(p.name)}</strong>${stats?`<small>♥ ${stats.hp} · 🔑 ${stats.keys} · 🏆 ${stats.goblets}</small>${this.room?.isMyTurn&&!p.self&&this.room.phase==='playing'?this.btn('raid','轰击',String(i),false,'pl-raid'):''}`:controls}</article>`;
     }).join('');
     const nameBar=slots.map(p=>`<span class="${p?.self?'own':''}" ${p?`style="--seat:${COLORS[p.look.color]}"`:''}>${p?`${p.self?'👤 ':''}${esc(p.name)}`:'空'}</span>`).join('');
-    const map=MAPS[rules.map];
-    const preview=rules.mode==='board'?`<div class="pl-map ${rules.map}">${mapArt}</div><h3>${map[0]}</h3><p>${map[1]}</p>`:`<div class="pl-mini-previews"><div><b>◉</b><small>${this.room?'抢先开炮':'加农炮圈'}</small></div><div><b>▦</b><small>${this.room?'抢开宝箱':'碎裂方块'}</small></div></div><h3>仅限迷你游戏</h3><p>跳过图板游戏，直接跳到迷你游戏。</p>`;
-    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',[['board','图板游戏'],['mini','仅限迷你游戏']],!this.host)}${this.select('maxPlayers','最大玩家数',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[['pirate','海盗天堂'],['wreck','沉船航线']],!this.host)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${this.btn('rules','游戏规则组','',!this.host)}</div>`;
+    const maps = this.room ? ONLINE_MAPS : BOARD_MAPS;
+    const map = maps[rules.map];
+    const cover = this.room ? mapArt : `<img alt="${map.name}棋盘全景" src="${boardAssetUrl(rules.map, 'webp')}">`;
+    const preview=rules.mode==='board'?`<div class="pl-map ${rules.map}">${cover}</div><h3>${map.name}</h3><p>${map.description}</p>`:`<div class="pl-mini-previews"><div><b>◉</b><small>${this.room?'抢先开炮':'加农炮圈'}</small></div><div><b>▦</b><small>${this.room?'抢开宝箱':'碎裂方块'}</small></div></div><h3>仅限迷你游戏</h3><p>跳过图板游戏，直接跳到迷你游戏。</p>`;
+    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',[['board','图板游戏'],['mini','仅限迷你游戏']],!this.host)}${this.select('maxPlayers','最大玩家数',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[['pirate',maps.pirate.name],['wreck',maps.wreck.name]],!this.host)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${this.btn('rules','游戏规则组','',!this.host)}</div>`;
     const battle=this.room?`<h3>${this.room.phase==='finished'?'对局已结束':this.room.miniPhase?this.room.miniKind==='chest'?'抢开宝箱':'抢先开炮':'联机图板'}</h3><p>${esc(this.room.lastEvent)}</p><p>${this.room.phase==='finished'?`冠军：${esc(this.room.winnerName)}`:`第 ${this.room.round} / ${rules.mode==='mini'?rules.minigames:rules.rounds} ${rules.mode==='mini'?'局':'回合'}`}</p>${this.room.phase==='finished'?'':this.room.miniPhase?this.room.miniKind==='chest'?`<div class="pl-mini-grid">${Array.from({length:6},(_,i)=>this.btn('hit',i===this.room!.miniTarget?'✦ 宝箱':'◇ 宝箱',String(i),this.room!.miniPhase!=='fire'||this.room!.miniHit,i===this.room!.miniTarget?'pl-start':'')).join('')}</div>`:this.btn('hit','开炮！','',this.room.miniPhase!=='fire'||this.room.miniHit,'pl-start'):this.btn('roll','掷骰','',!this.room.isMyTurn,'pl-start')}`:'';
     const self=this.slots.find(p=>p.self);
     return `<div class="pl-backdrop" aria-hidden="true"></div><div class="pl-room"><header class="pl-header"><div><span>PARTY ROOM</span><h2>${this.room?'联机大厅':'单机大厅'}</h2></div><p>玩家 <b>${this.slots.length} / ${rules.maxPlayers}</b>${!this.host?' · 等待房主':''}</p></header><div class="pl-workspace"><div class="pl-seats"><div class="pl-namebar">${nameBar}</div><div class="pl-grid">${cards}</div></div><aside class="pl-settings"><div class="pl-panel-caption">${active?'对局状态':'房间设置'}</div>${active?battle:rulePanel}</aside></div><div class="pl-meta"><span role="status">${esc(this.status)}</span><span class="pl-type">${this.room?'在线大厅':'本地大厅'}</span></div><footer class="pl-footer">${this.btn('leave-room','← 离开','',false,'pl-leave')}<div>${this.room?this.btn('chat','聊天','',false,'pl-chat-toggle'):''}${!active?`${this.btn('add','＋ 添加 AI','',!this.canAdd)}${this.btn('start','开始游戏','',!this.canStart,'pl-start')}`:''}</div></footer>${this.chatHtml()}${this.modalHtml()}</div>`;
@@ -188,15 +225,17 @@ export class PartyLobby {
   private modalHtml():string {
     if(!this.modal)return '';
     const d=this.draft;
-    const rows=(['color','goggles','body','hat'] as const).map((key,i)=>{
-      const options=[['祖母绿','珊瑚红','海蓝','日金','紫罗兰','桃粉','橘焰','薄荷'],['无','潜水镜','金框'],['海盗','外星','机器人'],['默认','海盗帽','王冠','头巾']][i];
-      return `<div class="pl-cycle"><span>${['颜色','护目镜','外形','帽子'][i]}</span>${this.btn('tweak','‹',`${key}:-1`)}<b>${options[d?.look[key]??0]}</b>${this.btn('tweak','›',`${key}:1`)}</div>`;
+    const rows=(['color','hat'] as const).map((key,i)=>{
+      const options=[['祖母绿','珊瑚红','海蓝','日金','紫罗兰','桃粉','橘焰','薄荷'],['无帽子','海盗帽','王冠','头巾']][i];
+      return `<div class="pl-cycle"><span>${['颜色','帽子'][i]}</span>${this.btn('tweak','‹',`${key}:-1`)}<b>${options[d?.look[key]??0]}</b>${this.btn('tweak','›',`${key}:1`)}</div>`;
     }).join('');
+    const modelLabel = d ? ORIGINAL_CHARACTERS[d.look.model].label : '';
+    const modelRow = `<div class="pl-cycle"><span>角色模型</span><button type="button" data-pl="model" data-arg="-1" aria-label="上一款角色模型">‹</button><b>${modelLabel}</b><button type="button" data-pl="model" data-arg="1" aria-label="下一款角色模型">›</button></div>`;
     const save=this.modal==='save'?readCheckpoint():null;
     const title={customize:'角色定制',name:'名称',rules:'游戏规则组',save:'加载存档'}[this.modal];
     const capeRow = `<div class="pl-cycle"><span>披风</span>${this.btn('cape','‹','cape:-1')}<b>${CAPE_LABEL[d?.look.cape??'none']}</b>${this.btn('cape','下一款披风','cape:1',false,'pl-next-cape')}</div>`;
     const angles = `<div class="pl-angle-buttons" role="group" aria-label="角色视角">${(Object.keys(VIEW_LABEL) as CharacterView[]).map(view=>`<button type="button" data-pl="angle" data-arg="${view}" aria-pressed="${view===this.customView}">${VIEW_LABEL[view]}</button>`).join('')}</div>`;
-    const body=this.modal==='customize'&&d?`<div class="pl-wardrobe-layout"><div class="pl-wardrobe-stage">${this.figure(d.look,this.customView,'pl-wardrobe-model')}${angles}</div><div class="pl-wardrobe-options">${rows}${capeRow}</div></div><div class="pl-dialog-actions">${this.btn('name','名称',String(d.slot))}${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='name'&&d?`<label class="pl-name-field">玩家名称<input id="pl-name-input" maxlength="16" value="${esc(d.name)}"></label><div class="pl-dialog-actions">${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='rules'?`<div class="pl-presets">${this.btn('set-group','标准派对 · 25 回合','standard')}${this.btn('set-group','极速派对 · 1 回合','quick')}${this.btn('set-group','迷你游戏精选 · 10 局','minigames')}</div>`:save?`<p>本机存档 · ${save.match.rules.mode==='mini'?'迷你游戏':'图板游戏'} · 第 ${save.round} 局</p><div class="pl-dialog-actions">${this.btn('resume','继续对局','',false,'pl-start')}</div>`:'<p>暂无本机存档。对局会在新回合开始时保存。</p>';
+    const body=this.modal==='customize'&&d?`<div class="pl-wardrobe-layout"><div class="pl-wardrobe-stage">${this.figure(d.look,this.customView,'pl-wardrobe-model')}${angles}</div><div class="pl-wardrobe-options">${modelRow}${rows}${capeRow}</div></div><div class="pl-dialog-actions">${this.btn('name','名称',String(d.slot))}${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='name'&&d?`<label class="pl-name-field">玩家名称<input id="pl-name-input" maxlength="16" value="${esc(d.name)}"></label><div class="pl-dialog-actions">${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='rules'?`<div class="pl-presets">${this.btn('set-group','标准派对 · 25 回合','standard')}${this.btn('set-group','极速派对 · 1 回合','quick')}${this.btn('set-group','迷你游戏精选 · 10 局','minigames')}</div>`:save?`<p>本机存档 · ${save.match.rules.mode==='mini'?'迷你游戏':'图板游戏'} · 第 ${save.round} 局</p><div class="pl-dialog-actions">${this.btn('resume','继续对局','',false,'pl-start')}</div>`:'<p>暂无本机存档。对局会在新回合开始时保存。</p>';
     return `<div class="pl-dialog-scrim"><section class="pl-dialog ${this.modal==='customize'?'pl-wardrobe':''}" role="dialog" aria-modal="true" aria-labelledby="pl-dialog-title"><header><h3 id="pl-dialog-title">${title}</h3>${this.btn('close','关闭')}</header>${body}</section></div>`;
   }
 }

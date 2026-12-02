@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COLORS, type PartyLook } from '../../ds/lobby-rules.mjs';
-import { createLobbyCharacter } from './lobbyCharacter';
+import { isCharacterColorTintEnabled } from './assetSlots';
+import { createLobbyCharacter, type CharacterRig } from './lobbyCharacter';
 
 export type CharacterView = 'front' | 'side' | 'back';
 const SIZE = { width: 252, height: 336 };
@@ -9,11 +10,13 @@ const CACHE_LIMIT = 48;
 /** Still images from the real match rig; reuse the game's only WebGL context. */
 export class LobbyCharacterImages {
   private readonly cache = new Map<string,string>();
+  private readonly pending = new Map<string,Promise<string>>();
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1,1,1,-1,.05,20);
   private readonly canvas = document.createElement('canvas');
   private target: THREE.WebGLRenderTarget | null = null;
   private pixels: Uint8Array | null = null;
+  private disposed = false;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     const key = new THREE.DirectionalLight(0xffebdf,2.0);
@@ -23,13 +26,32 @@ export class LobbyCharacterImages {
     this.scene.add(new THREE.HemisphereLight(0xf1f4ff,0x77628c,2.05),key,rim);
   }
 
-  public get(look: PartyLook, view: CharacterView): string {
-    const key = [look.color,look.body,look.hat,look.goggles,look.cape,view].join(':');
+  public get(look: PartyLook, view: CharacterView): string | Promise<string> {
+    const key = [look.model,look.color,look.hat,look.cape,view,isCharacterColorTintEnabled()].join(':');
     const cached = this.cache.get(key);
     if (cached) {
       this.cache.delete(key);
       this.cache.set(key,cached);
       return cached;
+    }
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const rig = createLobbyCharacter(Number.parseInt(COLORS[look.color].slice(1),16),look);
+    const result = rig.ready.then(() => {
+      rig.updateMotion(0, 'idle');
+      return this.render(rig, view, key);
+    }, error => {
+      rig.dispose();
+      throw error;
+    }).finally(() => this.pending.delete(key));
+    this.pending.set(key, result);
+    return result;
+  }
+
+  private render(rig: CharacterRig, view: CharacterView, cacheKey: string): string {
+    if (this.disposed) {
+      rig.dispose?.();
+      return '';
     }
     const {width,height} = SIZE;
     if (!this.target) {
@@ -40,8 +62,10 @@ export class LobbyCharacterImages {
       this.pixels = new Uint8Array(width*height*4);
     }
     const context = this.canvas.getContext('2d');
-    if (!context) return '';
-    const rig = createLobbyCharacter(Number.parseInt(COLORS[look.color].slice(1),16),look);
+    if (!context) {
+      rig.dispose?.();
+      return '';
+    }
     rig.root.rotation.y = {front:-.27,side:-Math.PI/2,back:Math.PI+.32}[view];
     this.scene.add(rig.root);
     const previous = this.renderer.getRenderTarget();
@@ -54,8 +78,7 @@ export class LobbyCharacterImages {
       const bounds = new THREE.Box3();
       rig.root.traverseVisible(node=>{
         if (!(node instanceof THREE.Mesh))return;
-        node.geometry.computeBoundingBox();
-        bounds.union(node.geometry.boundingBox!.clone().applyMatrix4(node.matrixWorld));
+        bounds.expandByObject(node, node instanceof THREE.SkinnedMesh);
       });
       const center = bounds.getCenter(new THREE.Vector3());
       const half = Math.max(bounds.max.y-bounds.min.y,(bounds.max.x-bounds.min.x)*height/width)*.56;
@@ -81,7 +104,7 @@ export class LobbyCharacterImages {
       context.putImageData(image,0,0);
       const src = this.canvas.toDataURL('image/png');
       if (this.cache.size >= CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
-      this.cache.set(key,src);
+      this.cache.set(cacheKey,src);
       return src;
     } finally {
       this.renderer.setRenderTarget(previous,previousFace,previousLevel);
@@ -92,6 +115,7 @@ export class LobbyCharacterImages {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.target?.dispose();
     this.target = null;
     this.pixels = null;

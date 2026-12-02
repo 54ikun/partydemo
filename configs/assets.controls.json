@@ -1,6 +1,27 @@
 {
-  "characterBase": {
-    "title": "characterBase",
+  "characterGoogley": {
+    "title": "大眼",
+    "tab": "游戏资源",
+    "group": "骨骼模型",
+    "type": "resource",
+    "asset_type": "SkeletalMesh"
+  },
+  "characterBeady": {
+    "title": "豆眼",
+    "tab": "游戏资源",
+    "group": "骨骼模型",
+    "type": "resource",
+    "asset_type": "SkeletalMesh"
+  },
+  "characterButtons": {
+    "title": "纽扣眼",
+    "tab": "游戏资源",
+    "group": "骨骼模型",
+    "type": "resource",
+    "asset_type": "SkeletalMesh"
+  },
+  "characterGoggles": {
+    "title": "护目镜",
     "tab": "游戏资源",
     "group": "骨骼模型",
     "type": "resource",

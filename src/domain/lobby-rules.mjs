@@ -1,5 +1,6 @@
 export const COLORS = ['#54d68d','#ff646c','#64baff','#ffd266','#bd8dff','#ff81c0','#ff9d59','#62e3d8'];
 export const CAPE_IDS = Object.freeze(['none','crimson','starlight']);
+export const ORIGINAL_CHARACTER_IDS = Object.freeze(['googley','beady','buttons','goggles']);
 export const DEFAULT_RULES = Object.freeze({ mode:'board', maxPlayers:8, map:'pirate', rounds:25, trophies:5, turnSeconds:0, minigames:20 });
 export const RULE_GROUPS = {
   standard: DEFAULT_RULES,
@@ -18,7 +19,13 @@ export function normalizeRules(raw) {
 }
 export function normalizeLook(raw, index=0) {
   const look = raw && typeof raw === 'object' ? raw : {};
-  return { color:integer(look.color,0,7,index%8), goggles:integer(look.goggles,0,2,0), body:integer(look.body,0,2,0), hat:integer(look.hat,0,3,0), cape:CAPE_IDS.includes(look.cape) ? look.cape : 'none' };
+  const slot = Number.isInteger(index) && index >= 0 ? index : 0;
+  return {
+    color: integer(look.color, 0, COLORS.length - 1, slot % COLORS.length),
+    hat: integer(look.hat, 0, 3, 0),
+    cape: CAPE_IDS.includes(look.cape) ? look.cape : 'none',
+    model: ORIGINAL_CHARACTER_IDS.includes(look.model) ? look.model : ORIGINAL_CHARACTER_IDS[slot % ORIGINAL_CHARACTER_IDS.length],
+  };
 }
 export function roomCanStart(slots, rules) {
   return slots.length === rules.maxPlayers && slots.some(p=>!p.bot) && slots.every(p=>p.bot || p.online);

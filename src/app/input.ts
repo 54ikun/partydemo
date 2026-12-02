@@ -6,31 +6,72 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable;
 }
 
-export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardController, ui: UiController): () => void {
-  let dragging = false;
-  let lastPointerX = 0;
+const panKeys = {
+  KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+  KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1],
+} as const;
+type PanKey = keyof typeof panKeys;
+
+export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardController, ui: UiController, blocked: () => boolean) {
+  const pointers = new Map<number, { x: number; y: number; touch: boolean }>();
+  const heldKeys = new Set<PanKey>();
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || !controller.hasWorldView()) return;
-    dragging = true;
-    lastPointerX = event.clientX;
+    if (event.button !== 0 || blocked() || controller.getSnapshot().phase !== 'board_turn') return;
+    const touch = event.pointerType === 'touch';
+    if (pointers.size && (!touch || !controller.isOverviewCameraActive() || pointers.size >= 2)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, touch });
+    canvas.setPointerCapture(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (!dragging) return;
-    const dx = event.clientX - lastPointerX;
-    lastPointerX = event.clientX;
-    controller.adjustCameraYaw(-dx * 0.005);
+    const pointer = pointers.get(event.pointerId);
+    if (!pointer || blocked()) return;
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
+    const partner = [...pointers.values()].find((entry) => entry !== pointer && entry.touch && pointer.touch);
+    const previousDistance = partner ? Math.hypot(pointer.x - partner.x, pointer.y - partner.y) : 0;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    if (controller.isOverviewCameraActive()) {
+      const scale = controller.getOverviewWorldPerPixel(Math.max(1, canvas.clientHeight));
+      if (partner) {
+        const distance = Math.hypot(pointer.x - partner.x, pointer.y - partner.y);
+        if (previousDistance > 8 && distance > 8) controller.scaleOverview(previousDistance / distance);
+        controller.panOverview(-dx * scale / 2, -dy * scale / 2);
+      } else {
+        controller.panOverview(-dx * scale, -dy * scale);
+      }
+    } else {
+      controller.adjustCameraYaw(-dx * 0.005);
+    }
   };
-  const onPointerUp = () => { dragging = false; };
+  const onPointerUp = (event: PointerEvent) => { pointers.delete(event.pointerId); };
+  const onBlur = () => {
+    pointers.clear();
+    heldKeys.clear();
+  };
+  const onWheel = (event: WheelEvent) => {
+    if (blocked() || !controller.isOverviewCameraActive()) return;
+    event.preventDefault();
+    const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
+    controller.scaleOverview(Math.exp(event.deltaY * factor * 0.0016));
+  };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.repeat || isEditableTarget(event.target) || (event.code === 'Space' && event.target instanceof HTMLButtonElement)) return;
+    if (blocked() || isEditableTarget(event.target)) return;
+    if (controller.isOverviewCameraActive() && Object.hasOwn(panKeys, event.code)) {
+      heldKeys.add(event.code as PanKey);
+      event.preventDefault();
+      return;
+    }
+    if (event.repeat || (event.code === 'Space' && event.target instanceof HTMLButtonElement)) return;
     const snapshot = controller.getSnapshot();
     if (event.code === 'KeyA' && snapshot.phase === 'title' && ['local_lobby', 'multiplayer'].includes(snapshot.menuView)) {
       ui.joinLobbySeat();
     } else if (event.code === 'KeyE' && snapshot.phase === 'board_turn') {
       controller.toggleOverviewCamera();
+    } else if (snapshot.phase === 'board_turn' && snapshot.turnStep === 'branch_choice' && /^[1-9]$/.test(event.key)) {
+      controller.chooseBoardRoute(Number(event.key) - 1);
     } else if (event.code === 'Space') {
-      if (snapshot.phase === 'loading' || snapshot.phase === 'minigame_play') {
-        // 小游戏自己监听输入；这里只禁止空格滚动页面。
+      if (snapshot.phase === 'loading') {
         event.preventDefault();
       } else if (snapshot.phase === 'board_turn' && snapshot.activePlayerId === 0 && snapshot.turnStep === 'action_choice') {
         event.preventDefault();
@@ -47,18 +88,41 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
       }
     }
   };
+  const onKeyUp = (event: KeyboardEvent) => { heldKeys.delete(event.code as PanKey); };
   canvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('blur', onPointerUp);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('lostpointercapture', onPointerUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+  window.addEventListener('blur', onBlur);
   window.addEventListener('keydown', onKeyDown);
-  return () => {
-    canvas.removeEventListener('pointerdown', onPointerDown);
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
-    window.removeEventListener('blur', onPointerUp);
-    window.removeEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  return {
+    update(dt: number) {
+      const overview = controller.isOverviewCameraActive();
+      const cursor = overview ? pointers.size ? 'grabbing' : 'grab' : '';
+      if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+      if (!overview || !heldKeys.size) return;
+      let x = 0;
+      let z = 0;
+      for (const key of heldKeys) {
+        x += panKeys[key][0];
+        z += panKeys[key][1];
+      }
+      const speed = 20 * dt / Math.max(1, Math.hypot(x, z));
+      controller.panOverview(x * speed, z * speed);
+    },
+    dispose() {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('lostpointercapture', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    },
   };
 }

@@ -2,10 +2,13 @@ import { initUiStage } from '../display/ui-stage';
 import { BoardController } from '../game/boardController';
 import { LobbyCharacterImages } from '../game/lobbyCharacterImages';
 import { getRealisticTextureBank } from '../game/pbrTextures';
+import { sound } from '../game/sound';
 import { UiController } from '../game/uiController';
 import { OnlinePartySystem } from '../multiplayer/onlinePartySystem';
 import { bindGameInput } from './input';
 import { createGameScene } from './scene';
+import { effectiveQuality, readGameSettings, writeGameSettings, type GameSettings } from './gameSettings';
+import { createSettingsPanel } from './settingsPanel';
 
 export interface GameApp {
   readonly canvas: HTMLCanvasElement;
@@ -17,10 +20,15 @@ export interface GameApp {
 
 export function createGameApp(container: HTMLElement): GameApp {
   const canvas = document.createElement('canvas');
+  canvas.tabIndex = -1;
   container.append(canvas);
+  const touch = matchMedia('(pointer: coarse)').matches;
+  container.classList.toggle('touch-controls', touch);
+  let settings = readGameSettings();
+  sound.muted = settings.muted;
   let world: ReturnType<typeof createGameScene>;
   try {
-    world = createGameScene(canvas);
+    world = createGameScene(canvas, touch);
   } catch (error) {
     canvas.remove();
     const message = document.createElement('div');
@@ -39,14 +47,39 @@ export function createGameApp(container: HTMLElement): GameApp {
   let viewHeight = 0;
   let elapsedTime = 0;
   let previousTime = performance.now();
+  let nextFrameAt = 0;
+  let sampleStart = previousTime;
+  let sampledFrames = 0;
+  let fps = 0;
   let rafId = 0;
   const controller = new BoardController(scene, camera, world.prepareEnvironment, () => drawFrame(true));
   const onlineParty = new OnlinePartySystem();
   onlineParty.onToast = (text, tone) => controller.emitExternalToast(text, tone);
-  onlineParty.onRoomStateSync = (view) => controller.applyOnlineRoomState(view);
   const characterImages = new LobbyCharacterImages(renderer);
-  const uiController = new UiController(ui, controller, onlineParty, characterImages);
-  const unbindInput = bindGameInput(canvas, controller, uiController);
+  const settingsPanel = createSettingsPanel(container, settings, touch, applySettings, () => {
+    if (controller.getSnapshot().phase === 'minigame_play') canvas.focus();
+  });
+  const uiController = new UiController(ui, controller, onlineParty, characterImages, () => settingsPanel.show(), (muted) => applySettings({ ...settings, muted }), touch);
+  const input = bindGameInput(canvas, controller, uiController, () => settingsPanel.open);
+  let quality = effectiveQuality(settings, touch);
+  world.setShadowSize(settings.shadows === 'off' ? 0 : quality.shadowSize);
+
+  function applySettings(next: GameSettings): void {
+    const qualityChanged = next.quality !== settings.quality;
+    if (next.frameLimit !== settings.frameLimit) {
+      nextFrameAt = 0;
+      sampleStart = performance.now();
+      sampledFrames = fps = 0;
+    }
+    settings = next;
+    quality = effectiveQuality(settings, touch);
+    world.setShadowSize(settings.shadows === 'off' ? 0 : quality.shadowSize);
+    sound.muted = settings.muted;
+    writeGameSettings(settings);
+    settingsPanel.sync(settings);
+    if (qualityChanged) resize();
+    uiController.render();
+  }
 
   function resize(): void {
     if (disposed) return;
@@ -55,7 +88,8 @@ export function createGameApp(container: HTMLElement): GameApp {
     if (!(width > 0) || !(height > 0)) return;
     viewWidth = width;
     viewHeight = height;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const ratio = Math.min(window.devicePixelRatio || 1, quality.pixelRatio);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
     renderer.setSize(width, height);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -67,6 +101,11 @@ export function createGameApp(container: HTMLElement): GameApp {
     const multiplayer = onlineParty.getSnapshot();
     return {
       engine: 'js3d', ready, frameCount,
+      graphics: {
+        ...settings, fps, pixelRatio: renderer.getPixelRatio(), realtimeShadows: renderer.shadowMap.enabled,
+        triangles: renderer.info.render.triangles, drawCalls: renderer.info.render.calls,
+        bufferWidth: canvas.width, bufferHeight: canvas.height,
+      },
       viewport: { width: viewWidth, height: viewHeight, orientation: ui.logical.orientation },
       camera: {
         position: [camera.position.x, camera.position.y, camera.position.z].map((value) => Number(value.toFixed(2))),
@@ -74,6 +113,8 @@ export function createGameApp(container: HTMLElement): GameApp {
       },
       game: {
         ...game,
+        boardPoses: controller.getBoardPlayerPoses(),
+        minigameHumanPosition: game.phase === 'minigame_play' ? controller.minigame.getHumanPosition() : null,
         lobby: uiController.getLobbySnapshot(),
         multiplayerStatus: multiplayer.checkStatus,
         onlineRoomCount: multiplayer.rooms.length,
@@ -88,17 +129,33 @@ export function createGameApp(container: HTMLElement): GameApp {
 
   function drawFrame(showWorld: boolean): void {
     if (disposed) return;
-    world.draw(showWorld, elapsedTime, controller.isBloodTideActive());
+    world.draw(showWorld, elapsedTime, controller.isBloodTideActive(), controller.isOverviewCameraActive());
     frameCount += 1;
   }
 
   function frame(now: number): void {
     if (disposed) return;
+    if (settings.frameLimit > 0) {
+      const interval = 1000 / settings.frameLimit;
+      if (now + 0.75 < nextFrameAt) return;
+      nextFrameAt = !nextFrameAt || now > nextFrameAt + interval ? now + interval : nextFrameAt + interval;
+    }
     const delta = Math.min(0.05, Math.max(0.001, (now - previousTime) / 1000));
     previousTime = now;
-    elapsedTime += delta;
-    controller.update(delta);
+    if (!settingsPanel.open) {
+      elapsedTime += delta;
+      input.update(delta);
+      controller.update(delta);
+      uiController.updateBoardMarkers(camera, viewWidth, viewHeight);
+    }
     drawFrame(controller.hasWorldView());
+    sampledFrames += 1;
+    if (now - sampleStart >= 750) {
+      fps = Math.round(sampledFrames * 1000 / (now - sampleStart));
+      sampledFrames = 0;
+      sampleStart = now;
+    }
+    settingsPanel.showFps(fps);
     if (!ready && frameCount >= 2 && viewWidth > 0 && viewHeight > 0) ready = true;
   }
 
@@ -123,7 +180,8 @@ export function createGameApp(container: HTMLElement): GameApp {
       disposed = true;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
-      unbindInput();
+      input.dispose();
+      settingsPanel.dispose();
       uiController.dispose();
       characterImages.dispose();
       onlineParty.dispose();

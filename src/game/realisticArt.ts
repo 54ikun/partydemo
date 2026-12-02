@@ -1,15 +1,9 @@
 import * as THREE from 'three';
-import {
-  attachOptionalGlbSlot,
-  isCharacterColorTintEnabled,
-  type CharacterAnimState,
-  type GlbAttachmentHandle,
-  type ModelSlotKey,
-} from './assetSlots';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { attachOptionalGlbSlot } from './assetSlots';
 import type { BoardGraph } from './boardGraph';
-import { createRealisticTileTexture, getRealisticTextureBank, type RealisticTextureBank } from './pbrTextures';
-import { createRealisticOcean, type RealisticOceanHandle } from './realisticEnv';
-import type { BoardNodeType, HatStyle } from './types';
+import { boardAssetUrl } from './boardMaps';
+import { getRealisticTextureBank, type RealisticTextureBank } from './pbrTextures';
 
 function hash1(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -41,599 +35,18 @@ function makeStandardMat(
   return mat;
 }
 
-export interface CharacterRig {
-  readonly ready: Promise<void>;
-  root: THREE.Group;
-  bodyPivot: THREE.Group;
-  headGroup: THREE.Group;
-  leftArm: THREE.Object3D;
-  rightArm: THREE.Object3D;
-  cape: THREE.Object3D;
-  cactusShell: THREE.Group;
-  nukeAura: THREE.Mesh;
-  selectionRing: THREE.Mesh;
-  setCactusVisible(visible: boolean): void;
-  setNukeState(active: boolean): void;
-  setHighlight(active: boolean): void;
-  setCharacterColor(colorNum: number, tintEnabled: boolean): void;
-  updateIdle(time: number, moving: boolean, hitFlash: number, jumping?: boolean): void;
-  dispose?(): void;
-}
-
-function hatToSlotKey(hat: HatStyle): ModelSlotKey {
-  switch (hat) {
-    case 'pirate':
-      return 'characterPirate';
-    case 'sailor':
-      return 'characterSailor';
-    case 'crown':
-      return 'characterCaptain';
-    case 'bandana':
-      return 'characterRanger';
-  }
-}
-
-/**
- * Realistic ~6.2-head-proportion Caribbean pirate character with layered PBR cloth/leather/metal,
- * articulated legs/arms/coat-tail, sculpted face/hat, and optional GLB SkeletalMesh hot-swap slot.
- * Grounded precisely at local y = 0.
- */
-export function createPartyCharacter(colorNum: number, hat: HatStyle): CharacterRig {
-  const tex = getRealisticTextureBank();
-  const root = new THREE.Group();
-  const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
-
-  const proceduralRoot = new THREE.Group();
-  bodyPivot.add(proceduralRoot);
-
-  // Authentic PBR material palette (muted realistic saturation so golden-hour light shapes materials)
-  const coatColor = new THREE.Color(colorNum).lerp(new THREE.Color(0x2c241d), 0.18);
-  const shirtColor = new THREE.Color(0xdcd1bc);
-  const pantsColor = new THREE.Color(0x3a342e);
-
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xc99672,
-    roughness: 0.54,
-    metalness: 0.02,
-  });
-  const coatMat = makeStandardMat(tex.fabric, {
-    color: coatColor.getHex(),
-    roughness: 0.9,
-    metalness: 0.02,
-    normalScale: 0.55,
-  });
-  const shirtMat = makeStandardMat(tex.fabric, {
-    color: shirtColor.getHex(),
-    roughness: 0.92,
-    normalScale: 0.4,
-  });
-  const pantsMat = makeStandardMat(tex.fabric, {
-    color: pantsColor.getHex(),
-    roughness: 0.88,
-    normalScale: 0.5,
-  });
-  const leatherMat = makeStandardMat(tex.leather, {
-    color: 0x5c3a23,
-    roughness: 0.65,
-    metalness: 0.06,
-    normalScale: 0.85,
-  });
-  const darkLeatherMat = makeStandardMat(tex.leather, {
-    color: 0x2c1e15,
-    roughness: 0.55,
-    metalness: 0.08,
-    normalScale: 0.8,
-  });
-  const goldMat = makeStandardMat(tex.goldBronze, {
-    color: 0xf4cf76,
-    roughness: 0.34,
-    metalness: 0.88,
-    normalScale: 0.5,
-  });
-  const steelMat = makeStandardMat(tex.castIron, {
-    color: 0x9aa4ad,
-    roughness: 0.32,
-    metalness: 0.88,
-    normalScale: 0.45,
-  });
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: hat === 'pirate' ? 0x542214 : hat === 'crown' ? 0x3b2c1e : 0x241d18,
-    roughness: 0.84,
-    metalness: 0.02,
-  });
-
-  // ── Articulated Legs with Folded Pirate Leather Boots (sole strictly at y = 0) ──
-  const buildLeg = (side: -1 | 1): THREE.Group => {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.135, 0.78, 0);
-
-    // Thigh
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.38, 12), pantsMat);
-    thigh.position.y = -0.19;
-    thigh.castShadow = true;
-    hip.add(thigh);
-
-    // Tall cuffed pirate boot shaft
-    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.075, 0.32, 12), darkLeatherMat);
-    bootShaft.position.y = -0.52;
-    bootShaft.castShadow = true;
-    hip.add(bootShaft);
-
-    // Folded boot cuff
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.095, 0.09, 12), leatherMat);
-    cuff.position.y = -0.37;
-    cuff.castShadow = true;
-    hip.add(cuff);
-
-    // Foot + rounded boot toe resting flush at local y = -0.78 (world y = 0)
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.25), darkLeatherMat);
-    sole.position.set(0, -0.725, 0.045);
-    sole.castShadow = true;
-    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), darkLeatherMat);
-    toe.scale.set(1.0, 0.78, 1.2);
-    toe.position.set(0, -0.73, 0.16);
-    hip.add(sole, toe);
-
-    return hip;
-  };
-
-  const leftLeg = buildLeg(-1);
-  const rightLeg = buildLeg(1);
-  proceduralRoot.add(leftLeg, rightLeg);
-
-  // ── Sculpted Torso: Waist + Inner Linen Shirt + Open Tailored Coat ──
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.22, 14), pantsMat);
-  pelvis.position.set(0, 0.82, 0);
-  pelvis.scale.set(1.08, 1, 0.82);
-  pelvis.castShadow = true;
-  proceduralRoot.add(pelvis);
-
-  // Chest core (linen shirt V-front)
-  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.195, 0.52, 16), shirtMat);
-  chest.position.set(0, 1.15, 0);
-  chest.scale.set(1.12, 1, 0.8);
-  chest.castShadow = true;
-  chest.receiveShadow = true;
-  proceduralRoot.add(chest);
-
-  // Tailored pirate coat panels (left & right lapels leaving shirt visible at center)
-  const coatBack = new THREE.Mesh(new THREE.CylinderGeometry(0.262, 0.22, 0.53, 16, 1, false, Math.PI * 0.22, Math.PI * 1.56), coatMat);
-  coatBack.position.set(0, 1.15, -0.01);
-  coatBack.scale.set(1.14, 1, 0.84);
-  coatBack.castShadow = true;
-  proceduralRoot.add(coatBack);
-
-  for (const side of [-1, 1] as const) {
-    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.48, 0.055), coatMat);
-    lapel.position.set(side * 0.145, 1.15, 0.185);
-    lapel.rotation.y = side * -0.26;
-    lapel.rotation.z = side * -0.08;
-    lapel.castShadow = true;
-    proceduralRoot.add(lapel);
-
-    // Brass coat buttons
-    for (let b = 0; b < 3; b++) {
-      const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.02, 8), goldMat);
-      btn.rotation.x = Math.PI / 2;
-      btn.position.set(side * 0.12, 1.24 - b * 0.11, 0.215);
-      proceduralRoot.add(btn);
-    }
-
-    // Epaulette shoulder pads
-    const pauldrons = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.045, 0.16), goldMat);
-    pauldrons.position.set(side * 0.28, 1.4, 0);
-    pauldrons.rotation.z = side * -0.18;
-    pauldrons.castShadow = true;
-    proceduralRoot.add(pauldrons);
-  }
-
-  // Broad leather baldric (cross-chest strap) & waist belt with brass buckle
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.24, 0.11, 16), leatherMat);
-  belt.position.set(0, 0.89, 0);
-  belt.scale.set(1.1, 1, 0.85);
-  belt.castShadow = true;
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.05), goldMat);
-  buckle.position.set(0, 0.89, 0.2);
-  const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.255, 0.075, 16), coatMat);
-  sash.position.set(0, 0.83, 0);
-  sash.scale.set(1.11, 1, 0.86);
-  proceduralRoot.add(belt, buckle, sash);
-
-  // Side pirate cutlass in leather scabbard
-  const scabbardGroup = new THREE.Group();
-  scabbardGroup.position.set(-0.27, 0.86, -0.02);
-  scabbardGroup.rotation.x = 0.62;
-  scabbardGroup.rotation.z = 0.22;
-  const sheath = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.016, 0.66, 8), darkLeatherMat);
-  sheath.position.y = -0.22;
-  const hiltGuard = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.012, 6, 12, Math.PI), goldMat);
-  hiltGuard.position.set(0, 0.14, 0.03);
-  hiltGuard.rotation.y = Math.PI / 2;
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.15, 8), leatherMat);
-  grip.position.y = 0.16;
-  const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), goldMat);
-  pommel.position.y = 0.24;
-  scabbardGroup.add(sheath, hiltGuard, grip, pommel);
-  proceduralRoot.add(scabbardGroup);
-
-  // Coat tail / cloak panel hinged at lower back
-  const capePivot = new THREE.Group();
-  capePivot.position.set(0, 0.92, -0.19);
-  const coatTailGeo = new THREE.CylinderGeometry(0.22, 0.34, 0.56, 12, 1, true, Math.PI * 0.65, Math.PI * 0.7);
-  coatTailGeo.translate(0, -0.28, 0.18);
-  const coatTailMat = coatMat.clone();
-  coatTailMat.side = THREE.DoubleSide;
-  const coatTail = new THREE.Mesh(coatTailGeo, coatTailMat);
-  coatTail.castShadow = true;
-  capePivot.add(coatTail);
-  proceduralRoot.add(capePivot);
-
-  // ── Articulated Arms (Upper arm + Rolled Cuff + Forearm + Hand) ──
-  const buildArm = (side: -1 | 1): THREE.Group => {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.31, 1.34, 0);
-    shoulder.rotation.z = side * -0.14;
-
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.28, 10), coatMat);
-    upper.position.y = -0.14;
-    upper.castShadow = true;
-
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.082, 0.08, 10), leatherMat);
-    cuff.position.y = -0.29;
-
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.22, 10), shirtMat);
-    forearm.position.y = -0.4;
-    forearm.castShadow = true;
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), skinMat);
-    hand.scale.set(0.85, 1.08, 0.78);
-    hand.position.set(0, -0.53, 0.015);
-
-    shoulder.add(upper, cuff, forearm, hand);
-    return shoulder;
-  };
-
-  const leftArm = buildArm(-1);
-  const rightArm = buildArm(1);
-  proceduralRoot.add(leftArm, rightArm);
-
-  // ── Neck & Realistic Sculpted Head ──
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.14, 10), skinMat);
-  neck.position.set(0, 1.44, 0);
-  proceduralRoot.add(neck);
-
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 1.62, 0.01);
-  proceduralRoot.add(headGroup);
-
-  // Cranium + tapered jaw
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.185, 18, 14), skinMat);
-  cranium.scale.set(0.92, 1.06, 0.98);
-  cranium.castShadow = true;
-  cranium.receiveShadow = true;
-  headGroup.add(cranium);
-
-  const jaw = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.095, 0.14, 12), skinMat);
-  jaw.position.set(0, -0.12, 0.025);
-  jaw.scale.set(0.92, 1, 0.94);
-  headGroup.add(jaw);
-
-  // Sculpted nose bridge & ears
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.085, 6), skinMat);
-  nose.position.set(0, -0.01, 0.185);
-  nose.rotation.x = 0.25;
-  headGroup.add(nose);
-
-  for (const side of [-1, 1] as const) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), skinMat);
-    ear.scale.set(0.45, 1.0, 0.75);
-    ear.position.set(side * 0.168, -0.01, -0.01);
-    headGroup.add(ear);
-
-    // Realistic eye sclera + dark iris + brow ridge
-    const sclera = new THREE.Mesh(
-      new THREE.SphereGeometry(0.024, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0xf0ece4, roughness: 0.2 }),
-    );
-    sclera.position.set(side * 0.062, 0.03, 0.155);
-    const iris = new THREE.Mesh(
-      new THREE.SphereGeometry(0.014, 8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x261c16, roughness: 0.15 }),
-    );
-    iris.position.set(side * 0.062, 0.03, 0.172);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.018, 0.024), hairMat);
-    brow.position.set(side * 0.064, 0.072, 0.168);
-    brow.rotation.z = side * -0.12;
-    headGroup.add(sclera, iris, brow);
-  }
-
-  // Character-specific realistic facial hair & hairstyle
-  if (hat === 'pirate') {
-    // Full pirate beard & moustache + eyepatch
-    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.145, 0.22, 10), hairMat);
-    beard.rotation.x = Math.PI;
-    beard.position.set(0, -0.17, 0.07);
-    beard.scale.set(1.0, 1.0, 0.72);
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.035, 0.05), hairMat);
-    stache.position.set(0, -0.065, 0.17);
-    const patch = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.015, 10), darkLeatherMat);
-    patch.rotation.x = Math.PI / 2;
-    patch.position.set(-0.062, 0.032, 0.178);
-    headGroup.add(beard, stache, patch);
-  } else if (hat === 'crown') {
-    const goatee = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 8), hairMat);
-    goatee.rotation.x = Math.PI;
-    goatee.position.set(0, -0.17, 0.115);
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.028, 0.04), hairMat);
-    stache.position.set(0, -0.062, 0.17);
-    headGroup.add(goatee, stache);
-  } else {
-    // Hair volume at back of head
-    const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), hairMat);
-    backHair.position.set(0, 0.02, -0.045);
-    headGroup.add(backHair);
-  }
-
-  // ── Authentic Detailed Pirate Headgear ──
-  if (hat === 'pirate') {
-    // Tricorne pirate captain hat with turned-up brims, gold trim & plume
-    const crownDome = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 0.17, 14), darkLeatherMat);
-    crownDome.position.set(0, 0.18, 0);
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.035, 3), darkLeatherMat);
-    brim.position.set(0, 0.125, -0.02);
-    brim.rotation.y = Math.PI;
-    brim.castShadow = true;
-    const goldEdge = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.018, 3), goldMat);
-    goldEdge.position.set(0, 0.135, -0.02);
-    goldEdge.rotation.y = Math.PI;
-    const emblem = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), goldMat);
-    emblem.position.set(0, 0.19, 0.185);
-    const feather = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.28, 8), coatMat);
-    feather.position.set(0.16, 0.28, -0.06);
-    feather.rotation.z = -0.55;
-    feather.rotation.x = -0.25;
-    headGroup.add(crownDome, brim, goldEdge, emblem, feather);
-  } else if (hat === 'sailor') {
-    // Naval officer peaked cap with visor and gold anchor band
-    const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.12, 18), shirtMat);
-    capTop.position.set(0, 0.19, -0.01);
-    capTop.castShadow = true;
-    const capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.19, 0.075, 18), coatMat);
-    capBand.position.set(0, 0.12, 0);
-    const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 0.025, 14, 1, false, -Math.PI * 0.45, Math.PI * 0.9), darkLeatherMat);
-    visor.position.set(0, 0.1, 0.055);
-    visor.rotation.x = 0.18;
-    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.055, 0.025), goldMat);
-    badge.position.set(0, 0.145, 0.19);
-    headGroup.add(capTop, capBand, visor, badge);
-  } else if (hat === 'crown') {
-    // Detailed filigreed royal pirate crown with crimson gems
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.18, 0.11, 18), goldMat);
-    ring.position.set(0, 0.16, 0);
-    ring.castShadow = true;
-    const velvet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), coatMat);
-    velvet.scale.set(1, 0.55, 1);
-    velvet.position.set(0, 0.18, 0);
-    const gemMat = new THREE.MeshStandardMaterial({ color: 0xb81d24, roughness: 0.15, metalness: 0.2 });
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.11, 5), goldMat);
-      spire.position.set(Math.cos(a) * 0.175, 0.26, Math.sin(a) * 0.175);
-      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), gemMat);
-      gem.position.set(Math.cos(a) * 0.198, 0.16, Math.sin(a) * 0.198);
-      headGroup.add(spire, gem);
-    }
-    headGroup.add(ring, velvet);
-  } else {
-    // Weathered buccaneer headwrap bandana with trailing tails
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.195, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), coatMat);
-    dome.position.set(0, 0.06, 0);
-    dome.castShadow = true;
-    const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.032, 8, 20), goldMat);
-    wrap.rotation.x = Math.PI / 2;
-    wrap.position.set(0, 0.1, 0);
-    const tail1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.02), coatMat);
-    tail1.position.set(-0.04, 0.02, -0.21);
-    tail1.rotation.x = 0.45;
-    tail1.rotation.z = 0.2;
-    const tail2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.02), coatMat);
-    tail2.position.set(0.04, 0.03, -0.2);
-    tail2.rotation.x = 0.55;
-    tail2.rotation.z = -0.25;
-    headGroup.add(dome, wrap, tail1, tail2);
-  }
-
-  // Attach optional user GLB SkeletalMesh slot (auto-hides procedural fallback when configured)
-  const glbHandle: GlbAttachmentHandle = attachOptionalGlbSlot(
-    hatToSlotKey(hat),
-    bodyPivot,
-    proceduralRoot,
-    1.88,
-    0,
-    isCharacterColorTintEnabled() ? colorNum : null,
-  );
-
-  // ── Tactical Cactus Disguise Shell (realistic ribbed saguaro with owner-color blossom) ──
-  const cactusShell = new THREE.Group();
-  const cactusMat = makeStandardMat(tex.grass, { color: 0x5c8a47, roughness: 0.85, normalScale: 0.9 });
-  const cactusBody = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 1.62, 12), cactusMat);
-  cactusBody.position.y = 0.84;
-  cactusBody.castShadow = true;
-  const cactusCap = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 8), cactusMat);
-  cactusCap.position.y = 1.65;
-  const armL = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.42, 6, 10), cactusMat);
-  armL.position.set(-0.56, 1.05, 0);
-  armL.rotation.z = 0.48;
-  const armR = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.36, 6, 10), cactusMat);
-  armR.position.set(0.56, 0.94, 0);
-  armR.rotation.z = -0.48;
-  const blossom = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.19, 1),
-    new THREE.MeshStandardMaterial({ color: colorNum, roughness: 0.5 }),
-  );
-  blossom.position.set(0, 2.12, 0);
-  cactusShell.add(cactusBody, cactusCap, armL, armR, blossom);
-  cactusShell.visible = false;
-  root.add(cactusShell);
-
-  // ── Radioactive Nuke Barrel Aura ──
-  const nukeAura = new THREE.Mesh(
-    new THREE.TorusGeometry(0.68, 0.055, 8, 28),
-    new THREE.MeshStandardMaterial({
-      color: 0x9de63c,
-      emissive: 0x5db812,
-      emissiveIntensity: 1.1,
-      roughness: 0.35,
-    }),
-  );
-  nukeAura.rotation.x = Math.PI / 2;
-  nukeAura.position.y = 0.24;
-  nukeAura.visible = false;
-  root.add(nukeAura);
-
-  // ── Active Turn Carved Brass Ring Halo ──
-  const selectionRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.56, 0.72, 32),
-    new THREE.MeshBasicMaterial({ color: 0xffd773, side: THREE.DoubleSide, transparent: true, opacity: 0.92 }),
-  );
-  selectionRing.rotation.x = -Math.PI / 2;
-  selectionRing.position.y = 0.035;
-  selectionRing.visible = false;
-  root.add(selectionRing);
-
-  // ── Player Color Identity Ring & Floating Crest (clearly distinguishes 4 players when sharing characterBase GLB) ──
-  const teamRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.36, 0.49, 32),
-    new THREE.MeshBasicMaterial({ color: colorNum, side: THREE.DoubleSide, transparent: true, opacity: 0.88 }),
-  );
-  teamRing.rotation.x = -Math.PI / 2;
-  teamRing.position.y = 0.025;
-  teamRing.visible = false;
-  root.add(teamRing);
-
-  const teamCrest = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.11, 0),
-    new THREE.MeshStandardMaterial({
-      color: colorNum,
-      emissive: colorNum,
-      emissiveIntensity: 0.45,
-      roughness: 0.25,
-      metalness: 0.35,
-    }),
-  );
-  teamCrest.position.set(0, 1.98, 0);
-  teamCrest.visible = false;
-  root.add(teamCrest);
-
-  // Subtle weapon glint accent so steelMat is referenced cleanly
-  const beltBuckleRing = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.008, 6, 10), steelMat);
-  beltBuckleRing.position.set(0.24, 0.87, 0.06);
-  proceduralRoot.add(beltBuckleRing);
-
-  let nukeActive = false;
-  let lastTime = 0;
-
-  return {
-    ready: glbHandle.ready,
-    root,
-    bodyPivot,
-    headGroup,
-    leftArm,
-    rightArm,
-    cape: capePivot,
-    cactusShell,
-    nukeAura,
-    selectionRing,
-    setCactusVisible(visible: boolean) {
-      cactusShell.visible = visible;
-    },
-    setNukeState(active: boolean) {
-      nukeActive = active;
-      nukeAura.visible = active;
-      headGroup.scale.setScalar(active ? 1.32 : 1.0);
-    },
-    setHighlight(active: boolean) {
-      selectionRing.visible = active;
-    },
-    setCharacterColor(nextColorNum: number, tintEnabled: boolean) {
-      glbHandle.setTintColor(tintEnabled ? nextColorNum : null);
-      (teamRing.material as THREE.MeshBasicMaterial).color.setHex(nextColorNum);
-      const crestMat = teamCrest.material as THREE.MeshStandardMaterial;
-      crestMat.color.setHex(nextColorNum);
-      crestMat.emissive.setHex(nextColorNum);
-      (blossom.material as THREE.MeshStandardMaterial).color.setHex(nextColorNum);
-    },
-    updateIdle(time: number, moving: boolean, hitFlash: number, jumping = false) {
-      const dt = lastTime > 0 ? Math.min(0.05, Math.max(0.001, time - lastTime)) : 0.016;
-      lastTime = time;
-      const animState: CharacterAnimState = jumping ? 'jump' : moving ? 'walk' : 'idle';
-      glbHandle.update(dt, animState);
-
-      const strideSpeed = moving ? 11.5 : 2.1;
-      const sway = Math.sin(time * strideSpeed);
-
-      leftLeg.rotation.x = moving ? sway * 0.58 : 0;
-      rightLeg.rotation.x = moving ? -sway * 0.58 : 0;
-      leftArm.rotation.x = moving ? -sway * 0.52 : Math.sin(time * 1.8) * 0.05;
-      rightArm.rotation.x = moving ? sway * 0.52 : -Math.sin(time * 1.8) * 0.05;
-
-      headGroup.rotation.y = Math.sin(time * 1.3) * 0.08;
-      const usingGlb = !proceduralRoot.visible && !cactusShell.visible;
-      if (usingGlb) {
-        bodyPivot.position.y = jumping
-          ? Math.max(0, Math.sin(time * 8.2)) * 0.24
-          : moving
-            ? Math.abs(Math.cos(time * 8.7)) * 0.045
-            : 0;
-        bodyPivot.rotation.z = 0;
-      } else {
-        bodyPivot.position.y = moving ? Math.abs(Math.cos(time * strideSpeed)) * 0.06 : Math.sin(time * 2.1) * 0.012;
-        bodyPivot.rotation.z = moving ? sway * 0.045 : Math.sin(time * 1.6) * 0.012;
-      }
-      capePivot.rotation.x = 0.14 + Math.abs(sway) * (moving ? 0.34 : 0.07);
-
-      teamRing.visible = usingGlb;
-      teamCrest.visible = usingGlb;
-      if (usingGlb) {
-        teamCrest.rotation.y = time * 2.2;
-        teamCrest.position.y = 1.98 + Math.sin(time * 3.1) * 0.04;
-      }
-
-      if (nukeActive) {
-        nukeAura.rotation.z = time * 2.4;
-        nukeAura.position.y = 0.24 + Math.sin(time * 4.8) * 0.07;
-      }
-      if (selectionRing.visible) {
-        const s = 1 + Math.sin(time * 4.5) * 0.07;
-        selectionRing.scale.set(s, s, 1);
-      }
-      if (hitFlash > 0) {
-        bodyPivot.rotation.x = -0.34 * hitFlash;
-      } else {
-        bodyPivot.rotation.x = THREE.MathUtils.lerp(bodyPivot.rotation.x, 0, 0.16);
-      }
-    },
-    dispose() {
-      glbHandle.dispose();
-    },
-  };
-}
-
 export interface BoardVisualHandles {
   readonly ready: Promise<unknown>;
   boardGroup: THREE.Group;
-  oceanMesh: THREE.Mesh;
-  oceanMat: THREE.Material;
   chestGroup: THREE.Group;
   weaponCacheGroup: THREE.Group;
-  pathBeads: THREE.Mesh[];
-  nodeMeshes: Map<number, { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }>;
   podiumGroup: THREE.Group;
   fxGroup: THREE.Group;
   updateVisuals(time: number, bloodTide: boolean): void;
   setReaperTileColor(nodeId: number, ownerColorHex: string | null): void;
-  updatePathGuide(positions: THREE.Vector3[]): void;
+  updatePathGuide(nodeIds: number[]): void;
+  playCrane(name: string, time: number): void;
+  playWorm(position: THREE.Vector3, time: number): void;
   dispose?(): void;
 }
 
@@ -915,208 +328,9 @@ function buildRealisticPalmTree(
  * Realistic Caribbean timber-and-stone pirate tavern/fortress with terracotta pitched roof,
  * timber framing, glowing warm lantern windows, chimney, barrels & optional GLB slot.
  */
-function buildPirateHouse(
-  x: number,
-  y: number,
-  z: number,
-  rotY: number,
-  tex: RealisticTextureBank,
-  slotHandles: GlbAttachmentHandle[],
-): THREE.Group {
-  const g = new THREE.Group();
-  const fallback = new THREE.Group();
-  g.add(fallback);
-
-  const stoneMat = makeStandardMat(tex.stoneWall, { color: 0xe6dac4, roughness: 0.9, normalScale: 1.15 });
-  const roofMat = makeStandardMat(tex.roofTile, { color: 0xb55a3c, roughness: 0.76, normalScale: 1.3 });
-  const woodMat = makeStandardMat(tex.wood, { color: 0x6b472b, roughness: 0.84, normalScale: 1.1 });
-  const ironMat = makeStandardMat(tex.castIron, { color: 0x454a52, roughness: 0.45, metalness: 0.8 });
-  const windowGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xffd27a,
-    emissive: 0xff9b2f,
-    emissiveIntensity: 1.35,
-    roughness: 0.2,
-  });
-
-  // Heavy stone foundation plinth
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.36, 2.2), stoneMat);
-  plinth.position.y = 0.18;
-  plinth.castShadow = true;
-  plinth.receiveShadow = true;
-  fallback.add(plinth);
-
-  // Main plaster & stone body
-  const walls = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.48, 1.88), stoneMat);
-  walls.position.y = 1.1;
-  walls.castShadow = true;
-  walls.receiveShadow = true;
-  fallback.add(walls);
-
-  // Exposed dark oak corner posts & cross-beams (Caribbean colonial framing)
-  const corners = [
-    [-1.17, -0.94],
-    [1.17, -0.94],
-    [-1.17, 0.94],
-    [1.17, 0.94],
-  ];
-  for (const [cx, cz] of corners) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.54, 0.14), woodMat);
-    post.position.set(cx, 1.1, cz);
-    post.castShadow = true;
-    fallback.add(post);
-  }
-  const beamFront = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.12, 0.14), woodMat);
-  beamFront.position.set(0, 1.82, 0.94);
-  const beamBack = beamFront.clone();
-  beamBack.position.z = -0.94;
-  fallback.add(beamFront, beamBack);
-
-  // Gabled terracotta tile roof (2 sloped roof planes + stone gable triangles)
-  const roofL = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.12, 1.42), roofMat);
-  roofL.position.set(0, 2.22, 0.56);
-  roofL.rotation.x = 0.58;
-  roofL.castShadow = true;
-  roofL.receiveShadow = true;
-  const roofR = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.12, 1.42), roofMat);
-  roofR.position.set(0, 2.22, -0.56);
-  roofR.rotation.x = -0.58;
-  roofR.castShadow = true;
-  roofR.receiveShadow = true;
-  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.82, 8), roofMat);
-  ridge.rotation.z = Math.PI / 2;
-  ridge.position.y = 2.6;
-  fallback.add(roofL, roofR, ridge);
-
-  // Stone chimney
-  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 0.42), stoneMat);
-  chimney.position.set(0.75, 2.55, -0.35);
-  chimney.castShadow = true;
-  fallback.add(chimney);
-
-  // Arched plank door & warm glowing mullioned windows
-  const door = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.95, 0.1), woodMat);
-  door.position.set(0, 0.84, 0.95);
-  const doorBand = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.12), ironMat);
-  doorBand.position.set(0, 0.96, 0.95);
-  fallback.add(door, doorBand);
-
-  for (const wx of [-0.68, 0.68]) {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.1), woodMat);
-    frame.position.set(wx, 1.18, 0.94);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.11), windowGlowMat);
-    glass.position.set(wx, 1.18, 0.95);
-    fallback.add(frame, glass);
-  }
-
-  // Wooden rum barrels stacked beside door
-  for (let i = 0; i < 2; i++) {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.52, 12), woodMat);
-    barrel.position.set(1.05 - i * 0.44, 0.62, 1.18);
-    barrel.castShadow = true;
-    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.015, 6, 14), ironMat);
-    hoop.rotation.x = Math.PI / 2;
-    hoop.position.set(1.05 - i * 0.44, 0.62, 1.18);
-    fallback.add(barrel, hoop);
-  }
-
-  slotHandles.push(attachOptionalGlbSlot('propHouse', g, fallback, 2.85, 0));
-  g.position.set(x, y, z);
-  g.rotation.y = rotY;
-  return g;
-}
-
-/**
- * Authentic lathe-turned cast iron naval cannon on spoked oak carriage + cannonball stack.
- */
-function buildPirateCannon(
-  x: number,
-  y: number,
-  z: number,
-  aimX: number,
-  aimZ: number,
-  tex: RealisticTextureBank,
-  slotHandles: GlbAttachmentHandle[],
-): THREE.Group {
-  const g = new THREE.Group();
-  const fallback = new THREE.Group();
-  g.add(fallback);
-
-  const ironMat = makeStandardMat(tex.castIron, { color: 0x3b4047, roughness: 0.42, metalness: 0.86, normalScale: 0.9 });
-  const woodMat = makeStandardMat(tex.wood, { color: 0x734b2b, roughness: 0.82, normalScale: 1.0 });
-
-  // Stepped naval oak gun carriage
-  const carriage = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.36, 1.08), woodMat);
-  carriage.position.set(0, 0.32, -0.04);
-  carriage.castShadow = true;
-  carriage.receiveShadow = true;
-  fallback.add(carriage);
-
-  // 4 wooden wheels with iron rims
-  for (const sx of [-0.46, 0.46]) {
-    for (const sz of [-0.36, 0.34]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 14), woodMat);
-      wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(sx, 0.22, sz);
-      wheel.castShadow = true;
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.024, 6, 16), ironMat);
-      rim.rotation.y = Math.PI / 2;
-      rim.position.set(sx, 0.22, sz);
-      fallback.add(wheel, rim);
-    }
-  }
-
-  // Lathe-turned tapered naval barrel with reinforcing rings & cascabel knob
-  const profile = [
-    new THREE.Vector2(0.0, -0.68),
-    new THREE.Vector2(0.11, -0.62),
-    new THREE.Vector2(0.08, -0.54),
-    new THREE.Vector2(0.29, -0.48),
-    new THREE.Vector2(0.32, -0.42),
-    new THREE.Vector2(0.28, -0.36),
-    new THREE.Vector2(0.25, 0.02),
-    new THREE.Vector2(0.27, 0.08),
-    new THREE.Vector2(0.22, 0.14),
-    new THREE.Vector2(0.19, 0.62),
-    new THREE.Vector2(0.24, 0.72),
-    new THREE.Vector2(0.21, 0.78),
-    new THREE.Vector2(0.13, 0.78),
-    new THREE.Vector2(0.12, 0.52),
-  ];
-  const barrelGeo = new THREE.LatheGeometry(profile, 20);
-  const barrel = new THREE.Mesh(barrelGeo, ironMat);
-  barrel.rotation.x = Math.PI / 2 - 0.32;
-  barrel.position.set(0, 0.66, 0.14);
-  barrel.castShadow = true;
-  fallback.add(barrel);
-
-  // Pyramid of iron cannonballs beside carriage
-  const ballGeo = new THREE.SphereGeometry(0.13, 12, 10);
-  const ballPositions = [
-    [0.72, 0.13, 0.1],
-    [0.98, 0.13, 0.1],
-    [0.85, 0.13, -0.13],
-    [0.85, 0.33, 0.02],
-  ];
-  for (const [bx, by, bz] of ballPositions) {
-    const b = new THREE.Mesh(ballGeo, ironMat);
-    b.position.set(bx, by, bz);
-    b.castShadow = true;
-    fallback.add(b);
-  }
-
-  slotHandles.push(attachOptionalGlbSlot('propCannon', g, fallback, 1.3, 0));
-  g.position.set(x, y, z);
-  g.lookAt(aimX, y, aimZ);
-  return g;
-}
-
-/**
- * Detailed weathered pirate treasure chest with bronze strapping, overflowing gold,
- * lathe-sculpted golden chalice & warm golden beacon glow.
- */
 function buildTreasureChest(
   tex: RealisticTextureBank,
-  slotHandles: GlbAttachmentHandle[],
+  slotHandles: ReturnType<typeof attachOptionalGlbSlot>[],
 ): THREE.Group {
   const g = new THREE.Group();
   const fallback = new THREE.Group();
@@ -1192,7 +406,7 @@ function buildTreasureChest(
 
 function buildWeaponCache(
   tex: RealisticTextureBank,
-  slotHandles: GlbAttachmentHandle[],
+  slotHandles: ReturnType<typeof attachOptionalGlbSlot>[],
 ): THREE.Group {
   const g = new THREE.Group();
   const fallback = new THREE.Group();
@@ -1232,43 +446,6 @@ function buildWeaponCache(
 
 /**
  * Decorative weathered pirate shipwreck hull & leaning broken mast off the eastern reef for horizon realism.
- */
-function buildShipwreckSilhouette(x: number, z: number, rotY: number, tex: RealisticTextureBank): THREE.Group {
-  const g = new THREE.Group();
-  const woodMat = makeStandardMat(tex.wood, { color: 0x523926, roughness: 0.9, normalScale: 1.1 });
-  const sailMat = makeStandardMat(tex.fabric, { color: 0xcabca1, roughness: 0.94, side: THREE.DoubleSide });
-
-  const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.3, 4.8, 10), woodMat);
-  hull.rotation.z = Math.PI / 2;
-  hull.rotation.x = 0.32;
-  hull.scale.set(0.65, 1.0, 0.95);
-  hull.position.y = 0.22;
-  hull.castShadow = true;
-
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 4.4, 8), woodMat);
-  mast.position.set(-0.4, 2.1, 0);
-  mast.rotation.z = 0.22;
-  mast.castShadow = true;
-
-  const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 2.5, 8), woodMat);
-  yard.rotation.x = Math.PI / 2;
-  yard.position.set(-0.75, 3.1, 0);
-
-  const sail = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.5, 4, 4), sailMat);
-  sail.position.set(-0.82, 2.35, 0.15);
-  sail.rotation.y = Math.PI / 2;
-  sail.rotation.z = 0.15;
-  sail.castShadow = true;
-
-  g.add(hull, mast, yard, sail);
-  g.position.set(x, -0.1, z);
-  g.rotation.y = rotY;
-  return g;
-}
-
-/**
- * Realistic Sunset Stone Sanctuary Podium with carved podium slabs, iron pirate cage,
- * burning braziers with warm point lights & coastal palms.
  */
 function buildPodiumScene(tex: RealisticTextureBank, swayList: THREE.Object3D[]): THREE.Group {
   const g = new THREE.Group();
@@ -1364,334 +541,263 @@ function buildPodiumScene(tex: RealisticTextureBank, swayList: THREE.Object3D[])
   return g;
 }
 
-export function buildPirateBoardScene(
-  scene: THREE.Scene,
-  graph: BoardGraph,
-  sunDirection = new THREE.Vector3(-0.62, 0.42, 0.66).normalize(),
-): BoardVisualHandles {
+export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph): BoardVisualHandles {
   const tex = getRealisticTextureBank();
   const boardGroup = new THREE.Group();
+  const stage = new THREE.Group();
+  boardGroup.add(stage);
   scene.add(boardGroup);
-
   const swayPalms: THREE.Object3D[] = [];
-  const slotHandles: GlbAttachmentHandle[] = [];
-
-  // ── Realistic Animated Caribbean Ocean (Fresnel + Shoreline Foam + Sun Glitter) ──
-  const oceanHandle: RealisticOceanHandle = createRealisticOcean(sunDirection);
-  boardGroup.add(oceanHandle.mesh);
-
-  // ── Sculpted Heightfield Islands Matching Graph Clusters ──
-  boardGroup.add(buildSculptedIsland(-2.0, 5.4, 12.2, 4.4, 0.45, false, 11, tex)); // South Main
-  boardGroup.add(buildSculptedIsland(-9.6, 1.6, 3.6, 5.6, 0.52, false, 23, tex));  // West Corridor
-  boardGroup.add(buildSculptedIsland(9.8, -1.6, 3.6, 5.2, 0.72, false, 37, tex));  // East Palm Isle
-  boardGroup.add(buildSculptedIsland(-1.5, -6.5, 9.5, 3.4, 0.85, false, 53, tex)); // North Fortress
-  boardGroup.add(buildSculptedIsland(1.4, -0.2, 5.4, 4.2, 0.24, true, 71, tex));   // Central Sandbar Lagoon
-
-  // ── Pirate Taverns, Realistic Palms, Naval Cannon & Distant Shipwreck ──
-  boardGroup.add(buildPirateHouse(-11.0, 0.42, 8.6, 0.55, tex, slotHandles));
-  boardGroup.add(buildPirateHouse(1.8, 0.82, -9.4, -0.12, tex, slotHandles));
-
-  boardGroup.add(buildRealisticPalmTree(-11.4, 0.48, 4.6, 1.05, tex, swayPalms));
-  boardGroup.add(buildRealisticPalmTree(11.6, 0.68, 2.8, 1.1, tex, swayPalms));
-  boardGroup.add(buildRealisticPalmTree(11.2, 0.68, -5.2, 0.92, tex, swayPalms));
-  boardGroup.add(buildRealisticPalmTree(-7.6, 0.82, -8.3, 1.12, tex, swayPalms));
-  boardGroup.add(buildRealisticPalmTree(6.8, 0.82, -8.8, 0.95, tex, swayPalms));
-  boardGroup.add(buildRealisticPalmTree(3.5, 0.42, 8.4, 0.88, tex, swayPalms));
-
-  boardGroup.add(buildPirateCannon(8.0, 0.42, 3.2, -8.6, -4.6, tex, slotHandles));
-  boardGroup.add(buildShipwreckSilhouette(17.8, -9.4, -0.55, tex));
-
-  // Distant sea stacks / jagged seamless basalt rocks for oceanic horizon depth
-  const stackMat = makeStandardMat(tex.cliff, { color: 0x857f76, roughness: 0.9, normalScale: 1.4 });
-  const stackSpecs = [
-    [-19.5, -12.5, 3.8, 4.4],
-    [22.0, -14.2, 4.2, 5.1],
-    [-18.0, 11.2, 2.8, 2.6],
-    [18.5, 10.6, 3.1, 3.0],
-    [-4.5, -18.5, 4.5, 3.8],
-  ];
-  for (let i = 0; i < stackSpecs.length; i++) {
-    const [rx, rz, rw, rh] = stackSpecs[i];
-    const geo = new THREE.ConeGeometry(rw, rh, 12, 4);
-    const gp = geo.attributes.position;
-    for (let v = 0; v < gp.count; v++) {
-      const vx = gp.getX(v);
-      const vy = gp.getY(v);
-      const vz = gp.getZ(v);
-      const ang = Math.atan2(vz, vx);
-      const disp =
-        1 +
-        0.16 * Math.sin(ang * 3 + i * 1.4) +
-        0.1 * Math.cos(ang * 5 + vy * 0.9 - i);
-      gp.setXYZ(v, vx * disp, vy, vz * disp);
-    }
-    geo.computeVertexNormals();
-    const rock = new THREE.Mesh(geo, stackMat);
-    rock.position.set(rx, rh * 0.32 - 0.5, rz);
-    rock.rotation.y = i * 1.1;
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    boardGroup.add(rock);
-  }
-
-  // Circling seabirds silhouette high above the archipelago
-  const gullGroup = new THREE.Group();
-  const gullMat = new THREE.MeshStandardMaterial({ color: 0xf4eee2, roughness: 0.8, side: THREE.DoubleSide });
-  const gulls: { group: THREE.Group; wingL: THREE.Mesh; wingR: THREE.Mesh; radius: number; height: number; speed: number; phase: number }[] = [];
-  for (let i = 0; i < 5; i++) {
-    const gg = new THREE.Group();
-    const wingGeo = new THREE.PlaneGeometry(0.45, 0.16);
-    wingGeo.translate(0.22, 0, 0);
-    const wingL = new THREE.Mesh(wingGeo, gullMat);
-    wingL.rotation.x = -Math.PI / 2;
-    const wingR = new THREE.Mesh(wingGeo, gullMat);
-    wingR.rotation.x = -Math.PI / 2;
-    wingR.scale.x = -1;
-    gg.add(wingL, wingR);
-    gullGroup.add(gg);
-    gulls.push({
-      group: gg,
-      wingL,
-      wingR,
-      radius: 10 + i * 2.4,
-      height: 8.5 + (i % 3) * 1.6,
-      speed: 0.28 + i * 0.04,
-      phase: i * 1.35,
-    });
-  }
-  boardGroup.add(gullGroup);
-
-  // ── Wooden Plank Suspension Bridges & Cobblestone Trails ──
-  const woodBridgeMat = makeStandardMat(tex.wood, { color: 0x825836, roughness: 0.85, normalScale: 1.15 });
-  const cobblePathMat = makeStandardMat(tex.cobble, { color: 0xc2b59b, roughness: 0.88, normalScale: 1.25 });
-  const bronzeArrowMat = makeStandardMat(tex.goldBronze, { color: 0xe6be68, roughness: 0.34, metalness: 0.82 });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xa6895b, roughness: 0.94 });
-
-  for (const node of graph.nodes) {
-    for (const edge of node.edges) {
-      if (edge.moveType === 'cannon') continue;
-      const target = graph.getNode(edge.to);
-      const start = new THREE.Vector3(node.x, node.y - 0.04, node.z);
-      const end = new THREE.Vector3(target.x, target.y - 0.04, target.z);
-      const diff = new THREE.Vector3().subVectors(end, start);
-      const dist = diff.length();
-      const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-      const usableLen = Math.max(0.25, dist - 1.3);
-
-      if (edge.moveType === 'bridge') {
-        // Individual weathered oak bridge planks + posts + sagging hemp ropes
-        const bridgeRoot = new THREE.Group();
-        bridgeRoot.position.copy(mid);
-        bridgeRoot.lookAt(end);
-
-        const plankCount = Math.max(4, Math.floor(usableLen / 0.34));
-        const stepZ = usableLen / plankCount;
-        for (let p = 0; p < plankCount; p++) {
-          const zOff = -usableLen / 2 + (p + 0.5) * stepZ;
-          const archY = Math.sin(((p + 0.5) / plankCount) * Math.PI) * 0.09;
-          const plank = new THREE.Mesh(
-            new THREE.BoxGeometry(1.06, 0.09, stepZ * 0.82),
-            woodBridgeMat,
-          );
-          plank.position.set(0, archY, zOff);
-          plank.rotation.z = (hash1(node.id * 31 + p) - 0.5) * 0.04;
-          plank.castShadow = true;
-          plank.receiveShadow = true;
-          bridgeRoot.add(plank);
-        }
-
-        // End bridge posts & handrail ropes
-        for (const sx of [-0.52, 0.52]) {
-          for (const sz of [-usableLen / 2 + 0.05, usableLen / 2 - 0.05]) {
-            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.72, 8), woodBridgeMat);
-            post.position.set(sx, 0.3, sz);
-            post.castShadow = true;
-            bridgeRoot.add(post);
-          }
-          const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, usableLen, 6), ropeMat);
-          rope.rotation.x = Math.PI / 2;
-          rope.position.set(sx, 0.54, 0);
-          bridgeRoot.add(rope);
-        }
-        boardGroup.add(bridgeRoot);
-      } else {
-        const deck = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, usableLen), cobblePathMat);
-        deck.position.copy(mid);
-        deck.lookAt(end);
-        deck.receiveShadow = true;
-        boardGroup.add(deck);
-      }
-
-      // Carved bronze directional arrowhead embedded along path
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.32, 4), bronzeArrowMat);
-      arrow.position.copy(mid).add(new THREE.Vector3(0, 0.11, 0));
-      arrow.lookAt(end.x, mid.y + 0.11, end.z);
-      arrow.rotateX(Math.PI / 2);
-      arrow.castShadow = true;
-      boardGroup.add(arrow);
-    }
-  }
-
-  // ── Carved Stone & Bronze-Inlaid Board Space Medallions ──
-  const tileColors: Record<BoardNodeType, { accent: string; ring: string }> = {
-    start: { accent: '#c9a66b', ring: '#7a5a2c' },
-    key: { accent: '#e0aa3e', ring: '#8a5d14' },
-    heal: { accent: '#3d8f5c', ring: '#1f5232' },
-    item: { accent: '#3b73a8', ring: '#1e4266' },
-    skull: { accent: '#a83c32', ring: '#591b16' },
-    event: { accent: '#754ca6', ring: '#3d245e' },
-    reaper: { accent: '#5d646e', ring: '#2e333a' },
-    graveyard: { accent: '#687875', ring: '#384240' },
-  };
-
-  const nodeMeshes = new Map<number, { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial }>();
-  const tileSideMat = makeStandardMat(tex.stoneWall, { color: 0xa69b86, roughness: 0.88, normalScale: 1.1 });
-  const tileRimMat = makeStandardMat(tex.goldBronze, { color: 0xb8965a, roughness: 0.44, metalness: 0.72 });
-
-  for (const node of graph.nodes) {
-    const palette = tileColors[node.type];
-    const { map, bumpMap } = createRealisticTileTexture(node.type, palette.accent, palette.ring);
-    const topMat = new THREE.MeshStandardMaterial({
-      map,
-      bumpMap,
-      bumpScale: 0.045,
-      roughness: 0.62,
-      metalness: 0.12,
-    });
-    const geo = new THREE.CylinderGeometry(0.92, 1.04, 0.2, 24);
-    const mesh = new THREE.Mesh(geo, [tileSideMat, topMat, tileSideMat]);
-    mesh.position.set(node.x, node.y - 0.08, node.z);
-    mesh.receiveShadow = true;
-    mesh.castShadow = true;
-
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.055, 8, 28), tileRimMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.set(node.x, node.y + 0.015, node.z);
-    rim.receiveShadow = true;
-
-    boardGroup.add(mesh, rim);
-    nodeMeshes.set(node.id, { mesh, mat: topMat });
-  }
-
-  // ── Treasure Chest, Weapon Cache & Golden Navigation Wisps ──
+  const slotHandles: ReturnType<typeof attachOptionalGlbSlot>[] = [];
   const chestGroup = buildTreasureChest(tex, slotHandles);
-  boardGroup.add(chestGroup);
-
   const weaponCacheGroup = buildWeaponCache(tex, slotHandles);
-  boardGroup.add(weaponCacheGroup);
-
-  const pathBeads: THREE.Mesh[] = [];
-  const beadMat = new THREE.MeshStandardMaterial({
-    color: 0xffdf78,
-    emissive: 0xffa61a,
-    emissiveIntensity: 1.35,
-    roughness: 0.2,
-    metalness: 0.5,
-  });
-  for (let i = 0; i < 18; i++) {
-    const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 1), beadMat);
-    bead.visible = false;
-    boardGroup.add(bead);
-    pathBeads.push(bead);
-  }
-
   const fxGroup = new THREE.Group();
-  boardGroup.add(fxGroup);
-
+  boardGroup.add(chestGroup, weaponCacheGroup, fxGroup);
   const podiumGroup = buildPodiumScene(tex, swayPalms);
   scene.add(podiumGroup);
 
-  let currentGuidePoints: THREE.Vector3[] = [];
+  const placements = graph.nodes.flatMap((node) => node.edges
+    .filter((edge) => edge.moveType === 'walk')
+    .map((edge) => ({ node, target: graph.getNode(edge.to) })));
+  const arrows = new THREE.InstancedMesh(
+    new THREE.ShapeGeometry(new THREE.Shape([
+      new THREE.Vector2(-0.16, -0.2),
+      new THREE.Vector2(0.16, -0.2),
+      new THREE.Vector2(0, 0.22),
+    ])),
+    new THREE.MeshBasicMaterial({ color: graph.map === 'pirate' ? 0xf1ca84 : 0xe7c18a, side: THREE.DoubleSide }),
+    placements.length,
+  );
+  const arrow = new THREE.Object3D();
+  arrow.rotation.order = 'YXZ';
+  arrow.rotation.x = -Math.PI / 2;
+  placements.forEach(({ node, target }, index) => {
+    arrow.position.set((node.x + target.x) / 2, (node.y + target.y) / 2 + 0.12, (node.z + target.z) / 2);
+    arrow.rotation.y = -Math.atan2(target.x - node.x, node.z - target.z);
+    arrow.updateMatrix();
+    arrows.setMatrixAt(index, arrow.matrix);
+  });
+  arrows.computeBoundingSphere();
+  boardGroup.add(arrows);
+
+  const tileIcons = makeTileIcons(graph);
+  boardGroup.add(tileIcons);
+  const claimGeometry = new THREE.RingGeometry(0.78, 0.96, 32);
+  claimGeometry.rotateX(-Math.PI / 2);
+  const claimedTiles = new Map<number, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>();
+  const dashInterval = 0.54;
+  const maxDashes = placements.reduce((total, { node, target }) => total
+    + Math.ceil(Math.hypot(target.x - node.x, target.z - node.z) / dashInterval), 0);
+  const guide = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(0.13, 0.34).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xe9ba52, opacity: 0.82, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, toneMapped: false }),
+    maxDashes,
+  );
+  guide.count = 0;
+  guide.frustumCulled = false;
+  const guideDash = new THREE.Object3D();
+  boardGroup.add(guide);
+
+  let disposed = false;
+  let tideProgress = 0;
+  let lastUpdate = 0;
+  let tidalWater: THREE.Object3D | undefined;
+  let worm: THREE.Object3D | undefined;
+  let wormStarted = -Infinity;
+  const wormTarget = new THREE.Vector3();
+  const waterMaterials = new Set<THREE.MeshStandardMaterial>();
+  const waterBlue = new THREE.Color(0x27aeb8);
+  const waterRed = new THREE.Color(0xa81c26);
+  const ready = new GLTFLoader().loadAsync(boardAssetUrl(graph.map, 'glb')).then(({ scene: built }) => {
+    if (disposed) {
+      disposeMapAsset(built);
+      return;
+    }
+    stage.add(built);
+    tidalWater = built.getObjectByName('TidalWater');
+    worm = built.getObjectByName('SandWorm');
+    if (worm) {
+      worm.visible = false;
+      const size = new THREE.Box3().setFromObject(worm).getSize(new THREE.Vector3());
+      worm.scale.setScalar(4 / Math.max(size.x, size.y, size.z));
+    }
+    built.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.receiveShadow = true;
+    });
+    tidalWater?.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material instanceof THREE.MeshStandardMaterial && /water/i.test(material.name)) {
+          waterMaterials.add(material);
+        }
+      }
+    });
+  });
+  const cranes = new Map<string, number>();
 
   return {
-    ready: Promise.all(slotHandles.map((handle) => handle.ready)),
+    ready: Promise.all([ready, ...slotHandles.map((handle) => handle.ready)]),
     boardGroup,
-    oceanMesh: oceanHandle.mesh,
-    oceanMat: oceanHandle.material,
     chestGroup,
     weaponCacheGroup,
-    pathBeads,
-    nodeMeshes,
     podiumGroup,
     fxGroup,
-    updateVisuals(time: number, bloodTide: boolean) {
-      oceanHandle.update(time, bloodTide);
-
-      // Gentle tropical wind swaying coconut palm crowns
-      for (let i = 0; i < swayPalms.length; i++) {
-        const crown = swayPalms[i];
-        crown.rotation.z = Math.sin(time * 1.45 + i * 1.1) * 0.065;
-        crown.rotation.x = Math.cos(time * 1.15 + i * 0.8) * 0.045;
+    updateVisuals(time, bloodTide) {
+      const dt = Math.max(0, Math.min(time - lastUpdate, 0.1));
+      lastUpdate = time;
+      if (tidalWater) {
+        const direction = bloodTide ? 1 : -1;
+        tideProgress = THREE.MathUtils.clamp(tideProgress + dt * direction / graph.riseSeconds, 0, 1);
+        tidalWater.position.y = tideProgress * graph.waterRise;
+        for (const water of waterMaterials) water.color.copy(waterBlue).lerp(waterRed, tideProgress);
       }
 
-      // Soaring seabirds
-      for (const g of gulls) {
-        const a = time * g.speed + g.phase;
-        g.group.position.set(
-          Math.cos(a) * g.radius,
-          g.height + Math.sin(time * 1.3 + g.phase) * 0.45,
-          Math.sin(a) * g.radius,
-        );
-        g.group.rotation.y = -a;
-        const flap = Math.sin(time * 6.5 + g.phase * 2) * 0.42;
-        g.wingL.rotation.z = flap;
-        g.wingR.rotation.z = -flap;
+      for (const [name, started] of cranes) {
+        const crane = stage.getObjectByName(name);
+        const t = time - started;
+        if (crane) crane.position.y = t < 1.3 ? -0.6 * Math.sin(t / 1.3 * Math.PI) : 0;
+        if (t >= 1.3) cranes.delete(name);
+      }
+      if (worm) {
+        const t = (time - wormStarted) / 1.1;
+        worm.visible = t >= 0 && t < 1;
+        if (worm.visible) {
+          const rise = Math.sin(Math.PI * t);
+          worm.position.copy(wormTarget);
+          worm.position.y += -2.2 + rise * 2.4;
+          worm.rotation.x = -0.38 * rise;
+        }
       }
 
-      // Floating golden goblet above chest
+      for (const [index, crown] of swayPalms.entries()) {
+        crown.rotation.z = Math.sin(time * 1.45 + index * 1.1) * 0.065;
+        crown.rotation.x = Math.cos(time * 1.15 + index * 0.8) * 0.045;
+      }
+
       const goblet = chestGroup.getObjectByName('floatingGoblet');
       if (goblet) {
         goblet.rotation.y = time * 1.8;
         goblet.position.y = 1.14 + Math.sin(time * 3.1) * 0.12;
       }
-
-      // Weapon cache beacon
       const beacon = weaponCacheGroup.getObjectByName('cacheBeacon');
       if (beacon) {
         beacon.rotation.y = time * 2.4;
         beacon.position.y = 1.12 + Math.sin(time * 3.8) * 0.1;
       }
-
-      // Golden light trail guiding to treasure chest
-      if (currentGuidePoints.length >= 2) {
-        const segCount = currentGuidePoints.length - 1;
-        for (let i = 0; i < pathBeads.length; i++) {
-          const bead = pathBeads[i];
-          const tGlobal = ((i / pathBeads.length) + time * 0.24) % 1;
-          const segFloat = tGlobal * segCount;
-          const idx = Math.min(segCount - 1, Math.floor(segFloat));
-          const frac = segFloat - idx;
-          bead.position.lerpVectors(currentGuidePoints[idx], currentGuidePoints[idx + 1], frac);
-          bead.position.y += 0.36 + Math.sin(tGlobal * Math.PI * 6 + time * 4) * 0.08;
-          bead.rotation.y = time * 3 + i;
-          bead.visible = true;
-        }
-      } else {
-        for (const bead of pathBeads) bead.visible = false;
+    },
+    setReaperTileColor(nodeId, ownerColorHex) {
+      const current = claimedTiles.get(nodeId);
+      if (current) {
+        current.removeFromParent();
+        current.material.dispose();
+        claimedTiles.delete(nodeId);
       }
+      if (!ownerColorHex) return;
+      const node = graph.getNode(nodeId);
+      const ring = new THREE.Mesh(claimGeometry, new THREE.MeshBasicMaterial({ color: ownerColorHex }));
+      ring.position.set(node.x, node.y + 0.08, node.z);
+      boardGroup.add(ring);
+      claimedTiles.set(nodeId, ring);
     },
-    setReaperTileColor(nodeId: number, ownerColorHex: string | null) {
-      const entry = nodeMeshes.get(nodeId);
-      if (!entry) return;
-      const accent = ownerColorHex ?? '#5d646e';
-      const ring = ownerColorHex ? '#e5c17b' : '#2e333a';
-      const oldMap = entry.mat.map;
-      const oldBump = entry.mat.bumpMap;
-      const next = createRealisticTileTexture('reaper', accent, ring);
-      entry.mat.map = next.map;
-      entry.mat.bumpMap = next.bumpMap;
-      entry.mat.needsUpdate = true;
-      oldMap?.dispose();
-      oldBump?.dispose();
+    updatePathGuide(nodeIds) {
+      let count = 0;
+      for (let i = 1; i < nodeIds.length; i++) {
+        const from = graph.getNode(nodeIds[i - 1]);
+        const to = graph.getNode(nodeIds[i]);
+        if (!from.edges.some((edge) => edge.to === to.id && edge.moveType === 'walk')) continue;
+        const distance = Math.hypot(to.x - from.x, to.z - from.z);
+        guideDash.rotation.y = Math.atan2(to.x - from.x, to.z - from.z);
+        for (let along = 0.85; along < distance - 0.68; along += dashInterval) {
+          const t = along / distance;
+          guideDash.position.set(THREE.MathUtils.lerp(from.x, to.x, t), THREE.MathUtils.lerp(from.y, to.y, t) + 0.07,
+            THREE.MathUtils.lerp(from.z, to.z, t));
+          guideDash.updateMatrix();
+          guide.setMatrixAt(count++, guideDash.matrix);
+        }
+      }
+      guide.count = count;
+      guide.instanceMatrix.needsUpdate = true;
     },
-    updatePathGuide(positions: THREE.Vector3[]) {
-      currentGuidePoints = positions;
+    playCrane(name, time) {
+      cranes.set(name, time);
+    },
+    playWorm(position, time) {
+      wormTarget.copy(position);
+      wormStarted = time;
     },
     dispose() {
-      oceanHandle.dispose();
-      for (const h of slotHandles) h.dispose();
+      disposed = true;
+      disposeMapAsset(stage);
+      disposeMapAsset(tileIcons);
+      arrows.geometry.dispose();
+      arrows.material.dispose();
+      claimGeometry.dispose();
+      for (const ring of claimedTiles.values()) ring.material.dispose();
+      guide.dispose();
+      guide.geometry.dispose();
+      guide.material.dispose();
+      for (const handle of slotHandles) handle.dispose();
     },
   };
+}
+
+function makeTileIcons(graph: BoardGraph): THREE.Group {
+  const group = new THREE.Group();
+  const appearances = {
+    start: ['▲', '#2a614f'],
+    key: ['◆', '#835116'],
+    heal: ['✚', '#27784b'],
+    item: ['■', '#285a90'],
+    skull: ['×', '#973129'],
+    event: ['!', '#793795'],
+    reaper: ['♟', '#333652'],
+  } as const;
+  const marker = new THREE.Object3D();
+  marker.rotation.x = -Math.PI / 2;
+  for (const [type, [glyph, color]] of Object.entries(appearances)) {
+    const nodes = graph.nodes.filter((node) => node.type === type);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = color;
+    ctx.font = 'bold 49px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(glyph, 32, 33);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const icons = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.08, 1.08),
+      new THREE.MeshBasicMaterial({ map, alphaTest: 0.35, toneMapped: false }), nodes.length);
+    nodes.forEach((node, index) => {
+      marker.position.set(node.x, node.y + 0.075, node.z);
+      marker.updateMatrix();
+      icons.setMatrixAt(index, marker.matrix);
+    });
+    icons.computeBoundingSphere();
+    group.add(icons);
+  }
+  return group;
+}
+
+function disposeMapAsset(root: THREE.Object3D): void {
+  const disposed = new Set<THREE.Texture>();
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.geometry.dispose();
+    const materials: (THREE.MeshStandardMaterial | THREE.MeshBasicMaterial)[] = Array.isArray(object.material) ? object.material : [object.material];
+    for (const material of materials) {
+      const map = material.map;
+      if (map && !disposed.has(map)) {
+        map.dispose();
+        if (typeof ImageBitmap !== 'undefined' && map.image instanceof ImageBitmap) map.image.close();
+        disposed.add(map);
+      }
+      material.dispose();
+    }
+  });
 }
 
 export function createDroppedKeyMesh(): THREE.Group {
@@ -1715,19 +821,4 @@ export function createDroppedKeyMesh(): THREE.Group {
   tooth2.position.set(0.055, 0.13, 0);
   g.add(ring, shaft, tooth1, tooth2);
   return g;
-}
-
-export function createFloatingDiceMesh(): THREE.Mesh {
-  const tex = getRealisticTextureBank();
-  const geo = new THREE.BoxGeometry(0.76, 0.76, 0.76);
-  const mat = makeStandardMat(tex.stoneWall, {
-    color: 0xf0e4ca,
-    roughness: 0.36,
-    metalness: 0.08,
-    normalScale: 0.4,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
-  mesh.visible = false;
-  return mesh;
 }

@@ -1,52 +1,109 @@
 import * as THREE from 'three';
 import type { CapeId, PartyLook } from '../../ds/lobby-rules.mjs';
-import type { CharacterRig } from './realisticArt';
+import { attachCharacterGlb, CHARACTER_HEIGHT, isCharacterColorTintEnabled } from './assetSlots';
+import type { CharacterMotion } from './originalMotions';
 
-// The same faceted rig is used in the lobby preview and the match.
+export interface CharacterRig {
+  readonly ready: Promise<void>;
+  root: THREE.Group;
+  setCactusVisible(visible: boolean): void;
+  setNukeState(active: boolean): void;
+  setHighlight(active: boolean): void;
+  setCharacterColor(color: number, tintEnabled: boolean): void;
+  readonly diceJumpExitTime: number;
+  updateMotion(time: number, state: CharacterMotion, hitFlash?: number, walkRate?: number): 'diceImpact' | undefined;
+  dispose(): void;
+}
+
+/** The same skinned model and accessories are used in the lobby and the match. */
 export function createLobbyCharacter(color: number, look: PartyLook): CharacterRig {
-  const root = new THREE.Group(), bodyPivot = new THREE.Group(), headGroup = new THREE.Group(), cape = new THREE.Group();
-  root.add(bodyPivot); headGroup.position.y=1.38; bodyPivot.add(headGroup,cape);
-  if (look.cape && look.cape !== 'none') addCape(cape, look.cape);
-  const main = new THREE.MeshStandardMaterial({color,roughness:.78,flatShading:true});
-  const dark = new THREE.MeshStandardMaterial({color:new THREE.Color(color).multiplyScalar(.57),roughness:.84,flatShading:true});
-  const trim = new THREE.MeshStandardMaterial({color:0xffd884,roughness:.47,flatShading:true});
-  const light = new THREE.MeshStandardMaterial({color:0xfff4dc,roughness:.74,flatShading:true});
-  const deep = new THREE.MeshStandardMaterial({color:0x1d2439,roughness:.72,flatShading:true});
-  const lens = new THREE.MeshStandardMaterial({color:look.goggles===2?0x8f4cb7:0x9de7f1,roughness:.23,flatShading:true});
-  const mesh = (parent:THREE.Object3D, geo:THREE.BufferGeometry, mat:THREE.Material, x:number,y:number,z:number) => {
-    const m=new THREE.Mesh(geo,mat); m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
+  const root = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  const accessories = new THREE.Group();
+  const hatAnchor = new THREE.Group();
+  const capeAnchor = new THREE.Group();
+  const cape = new THREE.Group();
+  root.add(bodyPivot);
+  bodyPivot.add(accessories);
+  accessories.add(hatAnchor, capeAnchor);
+  capeAnchor.add(cape);
+  capeAnchor.position.set(0, .20, -.035);
+  hatAnchor.position.y = CHARACTER_HEIGHT - .36;
+  accessories.visible = false;
+
+  const materials = new Set<THREE.Material>();
+  const geometries = new Set<THREE.BufferGeometry>();
+  const mesh = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) => {
+    const part = new THREE.Mesh(geometry, material);
+    part.position.set(x, y, z);
+    part.castShadow = true;
+    part.receiveShadow = true;
+    parent.add(part);
+    return part;
   };
-  mesh(bodyPivot,new THREE.CylinderGeometry(.255,.31,.60,5,1),main,0,.91,0).scale.z=.72;
-  mesh(bodyPivot,new THREE.CylinderGeometry(.30,.28,.12,5),dark,0,.67,0).scale.z=.78;
-  mesh(bodyPivot,new THREE.OctahedronGeometry(.12),trim,0,.94,.25).scale.set(.62,1.3,.35);
-  const head=mesh(headGroup,look.body===2?new THREE.BoxGeometry(.47,.38,.44):new THREE.IcosahedronGeometry(.31,1),main,0,.11,0);
-  if(look.body===1)head.scale.set(1.19,1.10,.89);
-  for (const sign of [-1,1]) {
-    mesh(headGroup,new THREE.BoxGeometry(look.goggles?.15:.08,.062,.052),look.goggles?lens:deep,sign*.108,.126,.254);
-    if (look.body===1) mesh(headGroup,new THREE.ConeGeometry(.048,.22,4),main,sign*.18,.42,0).rotation.z=-sign*.56;
-    if (look.body===2) mesh(headGroup,new THREE.BoxGeometry(.06,.13,.10),light,sign*.252,.09,0);
+  const hatMaterial = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: .84, flatShading: true });
+  if (look.hat === 1) {
+    mesh(hatAnchor, new THREE.CylinderGeometry(.22, .38, .07, 6), hatMaterial(0x1d2439), 0, .34, 0);
+    mesh(hatAnchor, new THREE.CylinderGeometry(.16, .22, .16, 5), hatMaterial(new THREE.Color(color).multiplyScalar(.57).getHex()), 0, .44, 0);
   }
-  if (look.goggles) mesh(headGroup,new THREE.BoxGeometry(.067,.026,.04),look.goggles===2?trim:deep,0,.125,.262);
-  if (look.hat===1){mesh(headGroup,new THREE.CylinderGeometry(.22,.38,.07,6),deep,0,.34,0);mesh(headGroup,new THREE.CylinderGeometry(.16,.22,.16,5),dark,0,.44,0);}
-  if (look.hat===2){mesh(headGroup,new THREE.CylinderGeometry(.27,.23,.10,6),trim,0,.375,0); for(let i=0;i<5;i++){const a=i*Math.PI*2/5;mesh(headGroup,new THREE.ConeGeometry(.078,.17,4),trim,.19*Math.cos(a),.49,.19*Math.sin(a));}}
-  if (look.hat===3) mesh(headGroup,new THREE.CylinderGeometry(.23,.275,.085,7),dark,0,.32,0);
-  const makeLimb=(x:number,y:number,length:number,radius:number) => {
-    const limb=new THREE.Group();limb.position.set(x,y,0);bodyPivot.add(limb);
-    mesh(limb,new THREE.CylinderGeometry(radius,radius*.8,length,5),dark,0,-length/2,0);
-    mesh(limb,new THREE.BoxGeometry(radius*1.55,.12,radius*2.3),main,0,-length-.025,.032);return limb;
-  };
-  const leftArm=makeLimb(-.32,1.14,.39,.10), rightArm=makeLimb(.32,1.14,.39,.10);
-  const leftLeg=makeLimb(-.135,.64,.55,.106),rightLeg=makeLimb(.135,.64,.55,.106);
-  leftArm.rotation.z=-.21;rightArm.rotation.z=.21;
-  const cactusShell=new THREE.Group();bodyPivot.add(cactusShell);cactusShell.visible=false;
-  mesh(cactusShell,new THREE.CylinderGeometry(.42,.35,1.17,7),new THREE.MeshStandardMaterial({color:0x3b9a65,wireframe:true}),0,.82,0);
-  const nukeAura=mesh(root,new THREE.TorusGeometry(.56,.024,4,12),new THREE.MeshBasicMaterial({color:0x81ff72}),0,.14,0);nukeAura.rotation.x=-Math.PI/2;nukeAura.visible=false;
-  const selectionRing=mesh(root,new THREE.RingGeometry(.43,.57,24),new THREE.MeshBasicMaterial({color:0xffcf62,side:THREE.DoubleSide}),0,.025,0);selectionRing.rotation.x=-Math.PI/2;selectionRing.visible=false;
-  return {ready:Promise.resolve(),root,bodyPivot,headGroup,leftArm,rightArm,cape,cactusShell,nukeAura,selectionRing,
-    setCactusVisible(v){cactusShell.visible=v;}, setNukeState(v){nukeAura.visible=v;},setHighlight(v){selectionRing.visible=v;},
-    setCharacterColor(num){main.color.set(num);dark.color.copy(main.color).multiplyScalar(.57);},
-    updateIdle(t,moving,flash,jumping){const swing=moving?Math.sin(t*12)*.64:Math.sin(t*1.8)*.05;leftLeg.rotation.x=-swing;rightLeg.rotation.x=swing;leftArm.rotation.x=swing;rightArm.rotation.x=-swing;bodyPivot.position.y=jumping?.12:moving?Math.abs(swing)*.09:Math.sin(t*2)*.02;bodyPivot.rotation.x=-flash*.26;cape.rotation.x=Math.sin(t*5)*.04+(moving?.12:0);},
-    dispose(){const materials=new Set<THREE.Material>(), geometries=new Set<THREE.BufferGeometry>();root.traverse(o=>{if(o instanceof THREE.Mesh){geometries.add(o.geometry);for(const mat of Array.isArray(o.material)?o.material:[o.material])materials.add(mat);}});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());},
+  if (look.hat === 2) {
+    const gold = hatMaterial(0xffd884);
+    mesh(hatAnchor, new THREE.CylinderGeometry(.27, .23, .10, 6), gold, 0, .375, 0);
+    for (let i = 0; i < 5; i++) {
+      const angle = i * Math.PI * 2 / 5;
+      mesh(hatAnchor, new THREE.ConeGeometry(.078, .17, 4), gold, .19 * Math.cos(angle), .49, .19 * Math.sin(angle));
+    }
+  }
+  if (look.hat === 3) {
+    mesh(hatAnchor, new THREE.CylinderGeometry(.23, .275, .085, 7), hatMaterial(new THREE.Color(color).multiplyScalar(.57).getHex()), 0, .32, 0);
+  }
+  if (look.cape !== 'none') addCape(cape, look.cape);
+
+  const cactusShell = mesh(bodyPivot, new THREE.CylinderGeometry(.42, .35, 1.17, 7),
+    new THREE.MeshStandardMaterial({ color: 0x3b9a65, wireframe: true }), 0, .82, 0);
+  const nukeAura = mesh(root, new THREE.TorusGeometry(.56, .024, 4, 12),
+    new THREE.MeshBasicMaterial({ color: 0x81ff72 }), 0, .14, 0);
+  const selectionRing = mesh(root, new THREE.RingGeometry(.43, .57, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffcf62, side: THREE.DoubleSide }), 0, .025, 0);
+  cactusShell.visible = nukeAura.visible = selectionRing.visible = false;
+  nukeAura.rotation.x = selectionRing.rotation.x = -Math.PI / 2;
+
+  // Collect only locally owned meshes before the GLB joins the rig.
+  root.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    geometries.add(node.geometry);
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) materials.add(material);
+  });
+  const glb = attachCharacterGlb(look.model, bodyPivot, isCharacterColorTintEnabled() ? color : null, (model) => {
+    model.getObjectByName('mixamorigHead')?.attach(hatAnchor);
+    model.getObjectByName('mixamorigSpine2')?.attach(capeAnchor);
+    accessories.visible = true;
+  });
+  let lastTime: number | undefined;
+  return {
+    ready: glb.ready,
+    get diceJumpExitTime() { return glb.diceJumpExitTime; },
+    root,
+    setCactusVisible(visible) { cactusShell.visible = visible; },
+    setNukeState(active) { nukeAura.visible = active; },
+    setHighlight(active) { selectionRing.visible = active; },
+    setCharacterColor(nextColor, tintEnabled) {
+      glb.setTintColor(tintEnabled ? nextColor : null);
+    },
+    updateMotion(time, state, flash = 0, walkRate = 1) {
+      const dt = lastTime === undefined ? .016 : THREE.MathUtils.clamp(time - lastTime, .001, .05);
+      lastTime = time;
+      bodyPivot.rotation.x = -flash * .26;
+      const moving = state === 'walk' || state === 'run';
+      cape.rotation.x = Math.sin(time * 5) * .04 + (moving ? .12 : 0);
+      return glb.update(dt, state, walkRate);
+    },
+    dispose() {
+      accessories.add(hatAnchor, capeAnchor);
+      glb.dispose();
+      geometries.forEach(geometry => geometry.dispose());
+      materials.forEach(material => material.dispose());
+    },
   };
 }
 

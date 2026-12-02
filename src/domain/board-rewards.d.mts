@@ -1,4 +1,11 @@
-export const LANDING_RULES: Readonly<{ keys:8; healing:12; skullDamage:8; bloodTideRounds:2 }>;
+export const LANDING_RULES: Readonly<{
+  smallReward: 3;
+  largeReward: 10;
+  minTrapDamage: 7;
+  minMapEventDamage: 5;
+  bloodTideRounds: 2;
+  wormRounds: 1;
+}>;
 export function healedHp(hp:number, maxHp:number, amount:number):number;
 export function minigameKeys(rank:number):number;
 export function pickStatLeaders<T extends { id:number }>(players:readonly T[], getter:(player:T)=>number):{ winners:number[]; val:number };

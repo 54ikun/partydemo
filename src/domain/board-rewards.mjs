@@ -1,4 +1,11 @@
-export const LANDING_RULES = Object.freeze({ keys: 8, healing: 12, skullDamage: 8, bloodTideRounds: 2 });
+export const LANDING_RULES = Object.freeze({
+  smallReward: 3,
+  largeReward: 10,
+  minTrapDamage: 7,
+  minMapEventDamage: 5,
+  bloodTideRounds: 2,
+  wormRounds: 1,
+});
 const MINIGAME_KEYS = Object.freeze([15, 10, 6, 3]);
 export function healedHp(hp, maxHp, amount) {
   return Math.min(maxHp, hp + amount);

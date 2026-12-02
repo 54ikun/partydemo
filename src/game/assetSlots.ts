@@ -5,37 +5,23 @@ import rawAssets from '../../configs/assets.json';
 import runtimeMeta from '../../game-runtime.json';
 import { resolveAssetUrl } from '../../vendor/lightgame/tools/assets.mjs';
 import { loadModel } from '../infrastructure/assets/loadModel';
-import { synthesizeHumanoidClips, type CharacterAnimState } from './skeletonAnimations';
+import { refineDiceJump } from './diceJumpAnimation';
+import { DICE_JUMP_BLEND, loadOriginalMotions, type CharacterMotion } from './originalMotions';
+import { synthesizeHumanoidIdleAndWalk } from './skeletonAnimations';
+import { sound } from './sound';
+import type { OriginalCharacterId } from '../../ds/lobby-rules.mjs';
 
-export type { CharacterAnimState };
+type CharacterSlot = 'characterGoogley' | 'characterBeady' | 'characterButtons' | 'characterGoggles';
+type PropSlot = 'propChest' | 'propCannon' | 'propHouse' | 'propWeaponCache';
 
-// Craft export-config resource slot declarations (fill configs/assets.json with local or cloud .glb paths to hot-swap models & animations)
-// @slot skeletalmesh characterBase
-// @slot skeletalmesh characterPirate
-// @slot skeletalmesh characterSailor
-// @slot skeletalmesh characterCaptain
-// @slot skeletalmesh characterRanger
-// @slot animation animIdle
-// @slot animation animWalk
-// @slot animation animJump
-// @slot model propChest
-// @slot model propCannon
-// @slot model propHouse
-// @slot model propWeaponCache
+export const ORIGINAL_CHARACTERS = {
+  googley: { label: '大眼', slot: 'characterGoogley' },
+  beady: { label: '豆眼', slot: 'characterBeady' },
+  buttons: { label: '纽扣眼', slot: 'characterButtons' },
+  goggles: { label: '护目镜', slot: 'characterGoggles' },
+} as const satisfies Record<OriginalCharacterId, { label: string; slot: CharacterSlot }>;
 
-export type ModelSlotKey =
-  | 'characterBase'
-  | 'characterPirate'
-  | 'characterSailor'
-  | 'characterCaptain'
-  | 'characterRanger'
-  | 'animIdle'
-  | 'animWalk'
-  | 'animJump'
-  | 'propChest'
-  | 'propCannon'
-  | 'propHouse'
-  | 'propWeaponCache';
+export const CHARACTER_HEIGHT = 1.82;
 
 export interface CharacterColorSwatch {
   id: string;
@@ -55,25 +41,22 @@ export const CHARACTER_COLOR_SWATCHES: CharacterColorSwatch[] = [
   { id: 'pearl', label: '象牙珍珠', hex: '#ede6d6', colorNum: 0xede6d6 },
 ];
 
-export interface GlbAttachmentHandle {
+interface GlbAttachmentHandle {
   readonly ready: Promise<void>;
-  update(dt: number, state: CharacterAnimState): void;
+  readonly diceJumpExitTime: number;
+  update(dt: number, state: CharacterMotion, walkRate?: number): 'diceImpact' | undefined;
   setTintColor(colorNum: number | null): void;
   dispose(): void;
 }
 
 export interface GlbInspectionReport {
-  sourcePath: string;
-  resolvedUrl: string;
+  model: OriginalCharacterId;
   meshCount: number;
   skinnedMeshCount: number;
   boneCount: number;
   animationNames: string[];
-  animationSource: 'external' | 'embedded' | 'synthesized' | 'none';
   originalSize: [number, number, number];
   normalizedHeight: number;
-  usableInGame: boolean;
-  notes: string[];
 }
 
 export interface GlbPreviewHandle {
@@ -81,7 +64,6 @@ export interface GlbPreviewHandle {
   setRotationDeg(deg: number): void;
   setTintColor(colorNum: number | null): void;
   playClip(index: number): void;
-  playState(state: CharacterAnimState): void;
   getActiveClipIndex(): number;
   update(dt: number): void;
   dispose(): void;
@@ -95,8 +77,7 @@ const cdnBaseUrl =
 
 let activeRenderer: THREE.WebGLRenderer | null = null;
 const gltfPromiseCache = new Map<string, Promise<GLTF>>();
-let runtimeCharacterBasePath = '';
-let runtimeCharacterBaseRotY = 0;
+const diceJumpClips = new WeakMap<THREE.Object3D, THREE.AnimationClip>();
 let characterColorTintEnabled = true;
 
 export function bindAssetRenderer(renderer: THREE.WebGLRenderer): void {
@@ -111,7 +92,7 @@ export function setCharacterColorTintEnabled(enabled: boolean): void {
   characterColorTintEnabled = enabled;
 }
 
-export function normalizeGlbAssetInput(rawPath: string): string {
+function normalizeGlbAssetInput(rawPath: string): string {
   const trimmed = rawPath.trim();
   if (!trimmed) return '';
   return /^(?:https?:\/\/|blob:|data:|\/Game\/|Game\/|\/Glb\/|Glb\/|assets\/|\.\.?\/)/i.test(trimmed)
@@ -119,46 +100,12 @@ export function normalizeGlbAssetInput(rawPath: string): string {
     : `Game/${trimmed.replace(/^\/+/, '')}`;
 }
 
-export function setRuntimeCharacterBaseOverride(rawPath: string, rotDeg = 0): void {
-  runtimeCharacterBasePath = rawPath.trim();
-  runtimeCharacterBaseRotY = THREE.MathUtils.degToRad(rotDeg);
-}
-
-export function getRuntimeCharacterBaseOverride(): { path: string; rotDeg: number } {
-  return {
-    path: runtimeCharacterBasePath,
-    rotDeg: Math.round(THREE.MathUtils.radToDeg(runtimeCharacterBaseRotY)),
-  };
-}
-
-export function getSlotAssetPath(slot: ModelSlotKey): string {
+function getSlotAssetPath(slot: CharacterSlot | PropSlot): string {
   const raw = assetsMap[slot];
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-function isCharacterSlot(slot: ModelSlotKey): boolean {
-  return (
-    slot === 'characterPirate' ||
-    slot === 'characterSailor' ||
-    slot === 'characterCaptain' ||
-    slot === 'characterRanger'
-  );
-}
-
-/** Resolve either a runtime preview override, a per-character slot, or the shared characterBase fallback slot. */
-export function getEffectiveSlotAssetPath(slot: ModelSlotKey): string {
-  if (isCharacterSlot(slot) && runtimeCharacterBasePath) {
-    return runtimeCharacterBasePath;
-  }
-  const direct = getSlotAssetPath(slot);
-  if (direct) return direct;
-  if (isCharacterSlot(slot)) {
-    return getSlotAssetPath('characterBase');
-  }
-  return '';
-}
-
-export function loadCachedGlb(path: string): Promise<GLTF> {
+function loadCachedGlb(path: string): Promise<GLTF> {
   if (!activeRenderer) {
     return Promise.reject(new Error('Renderer not bound before GLB asset load'));
   }
@@ -177,74 +124,35 @@ export function loadCachedGlb(path: string): Promise<GLTF> {
 
 function cloneSingleMaterial(mat: THREE.Material): THREE.Material {
   const cloned = mat.clone();
-  const std = cloned as THREE.MeshStandardMaterial;
-  if (std.color && !cloned.userData.__origColor) {
-    cloned.userData.__origColor = std.color.clone();
-  }
-  if (std.emissive && !cloned.userData.__origEmissive) {
-    cloned.userData.__origEmissive = std.emissive.clone();
-    cloned.userData.__origEmissiveIntensity = std.emissiveIntensity ?? 1;
+  if (cloned instanceof THREE.MeshStandardMaterial && cloned.name === 'body') {
+    cloned.userData.originalColor = cloned.color.clone();
   }
   return cloned;
 }
 
-export function applyObjectColorTint(root: THREE.Object3D, colorNum: number | null): void {
-  let tint: THREE.Color | null = null;
-  let emissiveTint: THREE.Color | null = null;
-  if (colorNum !== null) {
-    // Compensate for the warm peach baseColorTexture of 基础模型.glb (~0.94, 0.78, 0.66)
-    // so cool hues (Cobalt Blue, Emerald, Aqua, Amethyst) render vibrant and true-to-swatch.
-    const raw = new THREE.Color(colorNum);
-    const hsl = { h: 0, s: 0, l: 0 };
-    raw.getHSL(hsl);
-    const vivid = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 1.12), Math.min(0.68, hsl.l * 1.06));
-    tint = new THREE.Color(
-      Math.min(1.35, vivid.r / 0.94),
-      Math.min(1.35, vivid.g / 0.78),
-      Math.min(1.55, vivid.b / 0.64),
-    );
-    emissiveTint = vivid.clone().multiplyScalar(0.28);
-  }
-
-  root.traverse((obj) => {
-    if (!(obj as THREE.Mesh).isMesh) return;
-    const mesh = obj as THREE.Mesh;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const mat of mats) {
-      if (!mat) continue;
-      const std = mat as THREE.MeshStandardMaterial;
-      if (tint) {
-        if (std.color) std.color.copy(tint);
-        if (std.emissive && emissiveTint) {
-          std.emissive.copy(emissiveTint);
-          std.emissiveIntensity = 0.32;
-        }
-      } else {
-        if (std.color && mat.userData.__origColor) {
-          std.color.copy(mat.userData.__origColor as THREE.Color);
-        }
-        if (std.emissive && mat.userData.__origEmissive) {
-          std.emissive.copy(mat.userData.__origEmissive as THREE.Color);
-          std.emissiveIntensity =
-            typeof mat.userData.__origEmissiveIntensity === 'number'
-              ? mat.userData.__origEmissiveIntensity
-              : 1;
-        }
-      }
-      mat.needsUpdate = true;
+function applyBodyTint(root: THREE.Object3D, colorNum: number | null): void {
+  root.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (!(mat instanceof THREE.MeshStandardMaterial) || !mat.userData.originalColor) continue;
+      if (colorNum === null) mat.color.copy(mat.userData.originalColor as THREE.Color);
+      else mat.color.setHex(colorNum);
     }
   });
 }
 
-function disposeClonedMaterials(root: THREE.Object3D): void {
+function disposeClonedGlb(root: THREE.Object3D): void {
+  const skeletons = new Set<THREE.Skeleton>();
   root.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((mesh as THREE.SkinnedMesh).skeleton);
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const mat of mats) {
       mat?.dispose();
     }
   });
+  skeletons.forEach(skeleton => skeleton.dispose());
 }
 
 function prepareClonedGlb(source: THREE.Object3D): {
@@ -294,9 +202,7 @@ function normalizeModelToHeight(model: THREE.Object3D, targetHeight: number): vo
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
   const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
   box.getSize(size);
-  box.getCenter(center);
 
   const safeH = Math.max(0.001, size.y);
   const scale = targetHeight / safeH;
@@ -312,314 +218,236 @@ function normalizeModelToHeight(model: THREE.Object3D, targetHeight: number): vo
   model.position.y -= scaledBox.min.y;
 }
 
-async function tryLoadExternalAnimClip(slot: 'animIdle' | 'animWalk' | 'animJump', fallbackName: string): Promise<THREE.AnimationClip | null> {
-  const path = getSlotAssetPath(slot);
-  if (!path) return null;
-  try {
-    const gltf = await loadCachedGlb(path);
-    const clip = gltf.animations?.[0];
-    if (!clip) return null;
-    const cloned = clip.clone();
-    cloned.name = fallbackName;
-    return cloned;
-  } catch (err) {
-    console.warn(`[AssetSlot:${slot}] External animation clip load failed, using fallback:`, err);
-    return null;
+async function prepareCharacter(model: OriginalCharacterId) {
+  const path = getSlotAssetPath(ORIGINAL_CHARACTERS[model].slot);
+  if (!path) throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型未配置路径`);
+  const [source, motions] = await Promise.all([loadCachedGlb(path), loadOriginalMotions()]);
+  const prepared = prepareClonedGlb(source.scene);
+  const { cloned, skinnedMeshCount } = prepared;
+  if (!skinnedMeshCount || !cloned.getObjectByName('mixamorigHips')) {
+    disposeClonedGlb(cloned);
+    throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型缺少可用的角色骨骼`);
   }
-}
-
-async function resolveCharacterClips(
-  cloned: THREE.Object3D,
-  embeddedClips: THREE.AnimationClip[],
-): Promise<{
-  idle: THREE.AnimationClip | null;
-  walk: THREE.AnimationClip | null;
-  jump: THREE.AnimationClip | null;
-  allClips: THREE.AnimationClip[];
-  source: 'external' | 'embedded' | 'synthesized' | 'none';
-}> {
-  const [extIdle, extWalk, extJump] = await Promise.all([
-    tryLoadExternalAnimClip('animIdle', 'Idle'),
-    tryLoadExternalAnimClip('animWalk', 'Walk'),
-    tryLoadExternalAnimClip('animJump', 'Jump'),
-  ]);
-
-  const synth = synthesizeHumanoidClips(cloned);
-
-  const findEmbedded = (re: RegExp) => embeddedClips.find((c) => re.test(c.name)) ?? null;
-  const embIdle = findEmbedded(/idle|stand|breath/i) ?? embeddedClips[0] ?? null;
-  const embWalk = findEmbedded(/walk|run|move|jog/i) ?? null;
-  const embJump = findEmbedded(/jump|hop|leap|air/i) ?? null;
-
-  const idle = extIdle ?? embIdle ?? synth?.idle ?? null;
-  const walk = extWalk ?? embWalk ?? synth?.walk ?? idle;
-  const jump = extJump ?? embJump ?? synth?.jump ?? walk ?? idle;
-
-  const unique: THREE.AnimationClip[] = [];
-  const pushUnique = (c: THREE.AnimationClip | null) => {
-    if (c && !unique.includes(c)) unique.push(c);
+  const { idle, walk } = synthesizeHumanoidIdleAndWalk(cloned, .61);
+  let diceJump = diceJumpClips.get(source.scene);
+  if (!diceJump) {
+    diceJump = refineDiceJump(cloned, idle, motions.actions.diceJump);
+    diceJumpClips.set(source.scene, diceJump);
+  }
+  normalizeModelToHeight(cloned, CHARACTER_HEIGHT);
+  return {
+    ...prepared,
+    motions: {
+      ...motions,
+      actions: { idle, walk, ...motions.actions, diceJump },
+      preview: [idle, walk, ...motions.preview.map(clip => clip === motions.actions.diceJump ? diceJump : clip)],
+      footsteps: [walk.duration / 8, walk.duration * 5 / 8],
+    },
   };
-  pushUnique(idle);
-  pushUnique(walk);
-  pushUnique(jump);
-  for (const c of embeddedClips) pushUnique(c);
-
-  const source: 'external' | 'embedded' | 'synthesized' | 'none' =
-    extIdle || extWalk || extJump
-      ? 'external'
-      : embeddedClips.length > 0
-        ? 'embedded'
-        : synth
-          ? 'synthesized'
-          : 'none';
-
-  return { idle, walk, jump, allClips: unique, source };
 }
 
-/**
- * Inspect and mount a candidate SkeletalMesh/GLB onto a live 3D preview anchor.
- * Works with Craft cloud paths (e.g. Game/资产/.../基础模型.glb), http(s) URLs, or local blob: URLs.
- */
 export async function inspectAndMountGlbPreview(
-  rawPath: string,
+  model: OriginalCharacterId,
   mountParent: THREE.Object3D,
-  targetHeight = 1.88,
   initialRotDeg = 0,
   initialTintColor: number | null = null,
 ): Promise<GlbPreviewHandle> {
-  if (!activeRenderer) {
-    throw new Error('3D 渲染器尚未初始化');
-  }
-  const trimmed = rawPath.trim();
-  if (!trimmed) {
-    throw new Error('模型路径为空');
-  }
-  const normalizedInput = normalizeGlbAssetInput(trimmed);
-  const resolvedUrl = resolveAssetUrl(normalizedInput, { cdnBaseUrl });
-  const gltf = await loadModel(resolvedUrl, AbortSignal.timeout(12_000));
-  const { cloned, meshCount, skinnedMeshCount, boneCount, originalSize } = prepareClonedGlb(gltf.scene);
-  normalizeModelToHeight(cloned, targetHeight);
-
-  if (initialTintColor !== null) {
-    applyObjectColorTint(cloned, initialTintColor);
-  }
-
+  const { cloned, meshCount, skinnedMeshCount, boneCount, originalSize, motions } = await prepareCharacter(model);
+  if (initialTintColor !== null) applyBodyTint(cloned, initialTintColor);
   const holder = new THREE.Group();
-  holder.add(cloned);
   holder.rotation.y = THREE.MathUtils.degToRad(initialRotDeg);
+  holder.add(cloned);
   mountParent.add(holder);
 
-  const resolvedAnims = await resolveCharacterClips(cloned, gltf.animations ?? []);
-  const animations = resolvedAnims.allClips;
-  const animationNames = animations.map((c, idx) => c.name || `Clip_${idx}`);
-  const mixer = animations.length > 0 ? new THREE.AnimationMixer(cloned) : null;
-  let activeAction: THREE.AnimationAction | null = null;
+  const mixer = new THREE.AnimationMixer(cloned);
+  let activeAction = mixer.clipAction(motions.actions.idle).play();
   let activeClipIndex = 0;
-
-  if (mixer && animations.length > 0) {
-    activeAction = mixer.clipAction(animations[0]);
-    activeAction.play();
-  }
-
-  const notes: string[] = [];
-  if (skinnedMeshCount > 0 && boneCount > 0) {
-    notes.push(`已识别为标准骨骼蒙皮模型（${skinnedMeshCount} 个 SkinnedMesh，${boneCount} 根骨骼），可直接接入角色槽位。`);
-  } else if (meshCount > 0) {
-    notes.push(`加载成功，但未检测到 SkinnedMesh 蒙皮（普通网格 ${meshCount} 个），可作为静态角色或道具使用。`);
-  } else {
-    notes.push('模型中未检测到可渲染网格，请检查导出文件。');
-  }
-
-  if (resolvedAnims.source === 'external') {
-    notes.push(`已从外部动画槽位（animIdle/animWalk/animJump）挂载 ${animations.length} 条骨骼动作：${animationNames.join('、')}。`);
-  } else if (resolvedAnims.source === 'embedded') {
-    notes.push(`自带 ${animations.length} 条骨骼动画轨道：${animationNames.slice(0, 6).join('、')}。`);
-  } else if (resolvedAnims.source === 'synthesized') {
-    notes.push(`已为这 ${boneCount} 根骨骼自动装配标准人形 Idle / Walk / Jump 骨骼动作（支持在下方一键试播，亦可在 configs/assets.json 绑定外部 animIdle/animWalk/animJump 覆写）。`);
-  } else {
-    notes.push('未检测到兼容骨骼动画轨道。');
-  }
-
-  const report: GlbInspectionReport = {
-    sourcePath: trimmed,
-    resolvedUrl,
-    meshCount,
-    skinnedMeshCount,
-    boneCount,
-    animationNames,
-    animationSource: resolvedAnims.source,
-    originalSize: [
-      Number(originalSize.x.toFixed(3)),
-      Number(originalSize.y.toFixed(3)),
-      Number(originalSize.z.toFixed(3)),
-    ],
-    normalizedHeight: targetHeight,
-    usableInGame: meshCount > 0,
-    notes,
-  };
-
-  const playClipByIndex = (index: number) => {
-    if (!mixer || !animations[index]) return;
-    const next = mixer.clipAction(animations[index]);
-    if (activeAction && activeAction !== next) {
-      activeAction.fadeOut(0.16);
-    }
-    next.reset().fadeIn(0.16).play();
-    activeAction = next;
-    activeClipIndex = index;
-  };
-
   return {
-    report,
-    setRotationDeg(deg: number) {
+    report: {
+      model,
+      meshCount,
+      skinnedMeshCount,
+      boneCount,
+      animationNames: motions.preview.map(clip => clip.name),
+      originalSize: [
+        Number(originalSize.x.toFixed(3)),
+        Number(originalSize.y.toFixed(3)),
+        Number(originalSize.z.toFixed(3)),
+      ],
+      normalizedHeight: CHARACTER_HEIGHT,
+    },
+    setRotationDeg(deg) {
       holder.rotation.y = THREE.MathUtils.degToRad(deg);
     },
-    setTintColor(colorNum: number | null) {
-      applyObjectColorTint(cloned, colorNum);
+    setTintColor(colorNum) {
+      applyBodyTint(cloned, colorNum);
     },
-    playClip: playClipByIndex,
-    playState(state: CharacterAnimState) {
-      const target =
-        state === 'idle'
-          ? resolvedAnims.idle
-          : state === 'walk'
-            ? resolvedAnims.walk
-            : resolvedAnims.jump;
-      if (!target) return;
-      const idx = animations.indexOf(target);
-      if (idx >= 0) playClipByIndex(idx);
+    playClip(index) {
+      const clip = motions.preview[index];
+      if (!clip) return;
+      const next = mixer.clipAction(clip);
+      if (activeAction !== next) activeAction.fadeOut(.16);
+      activeAction = next.reset().fadeIn(.16).play();
+      activeClipIndex = index;
     },
-    getActiveClipIndex() {
-      return activeClipIndex;
-    },
-    update(dt: number) {
-      mixer?.update(dt);
+    getActiveClipIndex: () => activeClipIndex,
+    update(dt) {
+      mixer.update(dt);
     },
     dispose() {
-      mixer?.stopAllAction();
-      disposeClonedMaterials(cloned);
-      if (holder.parent) holder.parent.remove(holder);
+      mixer.stopAllAction();
+      holder.removeFromParent();
+      disposeClonedGlb(cloned);
     },
   };
 }
 
-/**
- * Attempt to load and mount a user-supplied GLB model for the given slot.
- * Supports Idle / Walk / Jump skeletal animations (external AnimSequence slots, embedded clips,
- * or 25-bone synthesized humanoid clips) + optional per-player color tinting.
- */
+export function attachCharacterGlb(
+  model: OriginalCharacterId,
+  mountParent: THREE.Object3D,
+  initialTintColor: number | null,
+  onMounted: (cloned: THREE.Object3D) => void,
+): GlbAttachmentHandle {
+  let pendingTint = initialTintColor;
+  let currentState: CharacterMotion = 'idle';
+  let mounted: THREE.Object3D | null = null;
+  let animation: {
+    mixer: THREE.AnimationMixer;
+    actions: Record<CharacterMotion, THREE.AnimationAction>;
+    footsteps: number[];
+    diceImpact: number;
+  } | null = null;
+  let diceBlend: { outgoing: THREE.AnimationAction; elapsed: number; duration: number } | undefined;
+  let disposed = false;
+
+  const ready = prepareCharacter(model).then(({ cloned, motions }) => {
+    if (disposed) {
+      disposeClonedGlb(cloned);
+      return;
+    }
+    if (pendingTint !== null) applyBodyTint(cloned, pendingTint);
+    mounted = cloned;
+    mountParent.add(cloned);
+    onMounted(cloned);
+    const mixer = new THREE.AnimationMixer(cloned);
+    const actions = Object.fromEntries(
+      Object.entries(motions.actions).map(([state, clip]) => [state, mixer.clipAction(clip)]),
+    ) as Record<CharacterMotion, THREE.AnimationAction>;
+    for (const action of [actions.diceJump, actions.jump]) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    }
+    actions[currentState].play();
+    animation = { mixer, actions, footsteps: motions.footsteps, diceImpact: motions.diceImpact };
+  });
+  return {
+    ready,
+    get diceJumpExitTime() {
+      return (animation?.actions.diceJump.getClip().duration ?? 0) * DICE_JUMP_BLEND.idleExitPhase;
+    },
+    update(dt, state, walkRate = 1) {
+      if (!animation) {
+        currentState = state;
+        return;
+      }
+      const action = animation.actions[state];
+      const previous = animation.actions[currentState];
+      if (currentState !== state) {
+        if (diceBlend) {
+          diceBlend.outgoing.stop();
+          diceBlend = undefined;
+        }
+        const stoppingWalk = currentState === 'walk' && state === 'idle';
+        if (stoppingWalk) previous.setEffectiveTimeScale(0);
+        if (state === 'diceJump' || currentState === 'diceJump') {
+          const duration = state === 'diceJump' ? DICE_JUMP_BLEND.enter : DICE_JUMP_BLEND.exit;
+          diceBlend = { outgoing: previous, elapsed: 0, duration };
+          previous.setEffectiveWeight(1);
+          action.reset().setEffectiveWeight(0).play();
+        } else {
+          const duration = state === 'walk' || stoppingWalk ? .16 : .14;
+          action.reset().setEffectiveWeight(1).crossFadeFrom(previous, duration, false).play();
+        }
+      }
+      currentState = state;
+      if (state === 'walk') action.setEffectiveTimeScale(walkRate);
+      if (diceBlend) {
+        diceBlend.elapsed += dt;
+        const weight = THREE.MathUtils.smoothstep(diceBlend.elapsed, 0, diceBlend.duration);
+        action.setEffectiveWeight(weight);
+        diceBlend.outgoing.setEffectiveWeight(1 - weight);
+        if (weight === 1) {
+          diceBlend.outgoing.stop();
+          diceBlend = undefined;
+        }
+      }
+      const from = action.time;
+      animation.mixer.update(dt);
+      if (state === 'walk' && animation.footsteps.some((time) => (
+        action.time < from ? time > from || time <= action.time : time > from && time <= action.time
+      ))) sound.step();
+      if (state === 'diceJump' && from < animation.diceImpact && action.time >= animation.diceImpact) {
+        return 'diceImpact';
+      }
+    },
+    setTintColor(colorNum) {
+      pendingTint = colorNum;
+      if (mounted) applyBodyTint(mounted, colorNum);
+    },
+    dispose() {
+      disposed = true;
+      animation?.mixer.stopAllAction();
+      animation = null;
+      if (mounted) {
+        mounted.removeFromParent();
+        disposeClonedGlb(mounted);
+        mounted = null;
+      }
+    },
+  };
+}
+
+/** Optional board decoration with a procedural fallback. */
 export function attachOptionalGlbSlot(
-  slot: ModelSlotKey,
+  slot: PropSlot,
   mountParent: THREE.Object3D,
   fallbackGroup: THREE.Object3D,
   targetHeight: number,
   rotY = 0,
-  initialTintColor: number | null = null,
-): GlbAttachmentHandle {
+): { ready: Promise<void>; update(dt: number): void; dispose(): void } {
+  let mounted: THREE.Object3D | null = null;
   let mixer: THREE.AnimationMixer | null = null;
-  let idleAction: THREE.AnimationAction | null = null;
-  let walkAction: THREE.AnimationAction | null = null;
-  let jumpAction: THREE.AnimationAction | null = null;
-  let currentMode: CharacterAnimState = 'idle';
-  let mountedRoot: THREE.Object3D | null = null;
-  let clonedModel: THREE.Object3D | null = null;
-  let pendingTint: number | null = initialTintColor;
   let disposed = false;
-
-  const configuredPath = getEffectiveSlotAssetPath(slot);
-  const extraRotY = isCharacterSlot(slot) && runtimeCharacterBasePath ? runtimeCharacterBaseRotY : 0;
-  const ready = configuredPath
-    ? loadCachedGlb(configuredPath)
-      .then(async (gltf) => {
+  const path = getSlotAssetPath(slot);
+  const ready = path
+    ? loadCachedGlb(path).then(gltf => {
         if (disposed) return;
         const { cloned } = prepareClonedGlb(gltf.scene);
         normalizeModelToHeight(cloned, targetHeight);
-        cloned.rotation.y += rotY + extraRotY;
-
-        if (pendingTint !== null) {
-          applyObjectColorTint(cloned, pendingTint);
-        }
-
-        const resolvedAnims = isCharacterSlot(slot)
-          ? await resolveCharacterClips(cloned, gltf.animations ?? [])
-          : {
-              idle: gltf.animations?.[0] ?? null,
-              walk: gltf.animations?.[0] ?? null,
-              jump: gltf.animations?.[0] ?? null,
-              allClips: gltf.animations ?? [],
-              source: (gltf.animations?.length ? 'embedded' : 'none') as 'embedded' | 'none',
-            };
-
-        if (disposed) {
-          disposeClonedMaterials(cloned);
-          return;
-        }
-
-        clonedModel = cloned;
-        mountedRoot = new THREE.Group();
-        mountedRoot.add(cloned);
-        mountParent.add(mountedRoot);
+        cloned.rotation.y += rotY;
+        mounted = cloned;
+        mountParent.add(cloned);
         fallbackGroup.visible = false;
-
-        if (resolvedAnims.allClips.length > 0) {
+        if (gltf.animations[0]) {
           mixer = new THREE.AnimationMixer(cloned);
-          idleAction = resolvedAnims.idle ? mixer.clipAction(resolvedAnims.idle) : null;
-          walkAction = resolvedAnims.walk ? mixer.clipAction(resolvedAnims.walk) : idleAction;
-          jumpAction = resolvedAnims.jump ? mixer.clipAction(resolvedAnims.jump) : walkAction ?? idleAction;
-          const initialAction =
-            currentMode === 'jump'
-              ? jumpAction ?? idleAction
-              : currentMode === 'walk'
-                ? walkAction ?? idleAction
-                : idleAction;
-          initialAction?.play();
+          mixer.clipAction(gltf.animations[0]).play();
         }
-      })
-      .catch((err) => {
-        console.warn(`[AssetSlot:${slot}] Falling back to procedural PBR mesh:`, err);
-      })
+      }).catch(error => console.warn(`[AssetSlot:${slot}] Falling back to procedural prop:`, error))
     : Promise.resolve();
-
   return {
     ready,
-    update(dt: number, state: CharacterAnimState) {
-      if (!mixer) {
-        currentMode = state;
-        return;
-      }
-      if (state !== currentMode) {
-        const pickAction = (s: CharacterAnimState) =>
-          s === 'jump' ? jumpAction ?? walkAction ?? idleAction : s === 'walk' ? walkAction ?? idleAction : idleAction;
-        const from = pickAction(currentMode);
-        const to = pickAction(state);
-        if (to && to !== from) {
-          to.reset().fadeIn(0.15).play();
-          from?.fadeOut(0.15);
-        }
-        currentMode = state;
-      }
-      mixer.update(dt);
-    },
-    setTintColor(colorNum: number | null) {
-      pendingTint = colorNum;
-      if (clonedModel) {
-        applyObjectColorTint(clonedModel, colorNum);
-      }
+    update(dt) {
+      mixer?.update(dt);
     },
     dispose() {
       disposed = true;
-      if (mixer) {
-        mixer.stopAllAction();
-        mixer = null;
+      mixer?.stopAllAction();
+      mixer = null;
+      if (mounted) {
+        mounted.removeFromParent();
+        disposeClonedGlb(mounted);
+        mounted = null;
       }
-      if (clonedModel) {
-        disposeClonedMaterials(clonedModel);
-        clonedModel = null;
-      }
-      if (mountedRoot && mountedRoot.parent) {
-        mountedRoot.parent.remove(mountedRoot);
-      }
-      mountedRoot = null;
     },
   };
 }

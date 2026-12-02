@@ -25,10 +25,15 @@ test('大厅归一化不改写原对象', () => {
   assert.equal(lobby.normalizeRules(raw).rounds, 1);
   assert.deepEqual(raw, { rounds:1, unknown:true });
 });
-test('角色外观有效值和披风白名单', () => {
-  const look = { color:7, goggles:2, body:2, hat:3, cape:'starlight' };
-  assert.deepEqual(lobby.normalizeLook(look), look);
-  assert.deepEqual(lobby.normalizeLook({ color:8, goggles:-1, body:'1', hat:4, cape:'invalid' }, 9), { color:1, goggles:0, body:0, hat:0, cape:'none' });
+test('角色外观白名单及旧存档迁移', () => {
+  const look = { color:7, hat:3, cape:'starlight' };
+  assert.deepEqual(lobby.normalizeLook({ ...look, body:2, goggles:1 }, 2), { ...look, model:'buttons' });
+  assert.deepEqual(lobby.normalizeLook({ color:8, hat:4, cape:'invalid' }, 9), { color:1, hat:0, cape:'none', model:'beady' });
+  for (const model of lobby.ORIGINAL_CHARACTER_IDS) {
+    const saved = JSON.parse(JSON.stringify({...look, model}));
+    assert.deepEqual(compatibleLobby.normalizeLook(saved), saved);
+  }
+  assert.deepEqual(lobby.normalizeLook({...look, model:'classic'}), {...look, model:'googley'});
 });
 test('昵称移除控制字符、裁剪长度与空名回退', () => {
   assert.equal(lobby.cleanName('  船\u0000长\n  '), '船长');
@@ -68,9 +73,9 @@ test('禁用钥匙掉落不影响伤害和死亡', () => {
   assert.equal(resolveDamage(victim(), 30, false).droppedKeys, 0);
   assert.equal(resolveDamage(victim(), 30, false).lethal, true);
 });
-test('落地奖励数值保持原有玩法，治疗不超上限', () => {
-  assert.deepEqual(LANDING_RULES, { keys:8, healing:12, skullDamage:8, bloodTideRounds:2 });
-  assert.equal(healedHp(25, 30, LANDING_RULES.healing), 30);
+test('原版棋盘格奖励与伤害下限，治疗不超上限', () => {
+  assert.deepEqual(LANDING_RULES, { smallReward:3, largeReward:10, minTrapDamage:7, minMapEventDamage:5, bloodTideRounds:2, wormRounds:1 });
+  assert.equal(healedHp(25, 30, LANDING_RULES.largeReward), 30);
   assert.equal(healedHp(1, 30, 12), 13);
 });
 test('小游戏奖励阶梯支持超过四人的局', () => {

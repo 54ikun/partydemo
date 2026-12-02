@@ -1,9 +1,35 @@
-// Lightweight procedural WebAudio sound effects for party feedback.
+// Procedural party feedback and the original board dice sounds.
 // Safe in headless/autoplay-restricted browsers: silently no-ops if unavailable.
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private diceSounds: { jumps: HTMLAudioElement[]; pop: HTMLAudioElement } | null = null;
   public muted = false;
+
+  public prepareBoardDice(): void {
+    if (this.diceSounds) return;
+    const asset = (file: string) => new Audio(`${import.meta.env.BASE_URL}assets/props/pummel-dice/${file}`);
+    this.diceSounds = {
+      jumps: [asset('dice-jump-1.wav'), asset('dice-jump-2.wav')],
+      pop: asset('dice-pop.wav'),
+    };
+    this.diceSounds.pop.volume = .5;
+  }
+
+  public boardDiceJump(): void {
+    const clips = this.diceSounds?.jumps;
+    if (clips) this.playDiceSound(clips[Math.floor(Math.random() * clips.length)]);
+  }
+
+  public boardDicePop(): void {
+    if (this.diceSounds) this.playDiceSound(this.diceSounds.pop);
+  }
+
+  private playDiceSound(clip: HTMLAudioElement): void {
+    if (this.muted) return;
+    clip.currentTime = 0;
+    void clip.play().catch(() => {});
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -45,10 +71,6 @@ class SoundEngine {
 
   public click(): void {
     this.tone(540, 0.06, 'triangle', 0.09, 720);
-  }
-
-  public diceTick(): void {
-    this.tone(320 + Math.random() * 240, 0.045, 'square', 0.06);
   }
 
   public step(): void {

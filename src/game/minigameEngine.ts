@@ -1,9 +1,10 @@
-import { createLobbyCharacter } from './lobbyCharacter';
+import { createLobbyCharacter, type CharacterRig } from './lobbyCharacter';
 import * as THREE from 'three';
 import { getRealisticTextureBank } from './pbrTextures';
-import { createPartyCharacter, type CharacterRig } from './realisticArt';
 import { sound } from './sound';
 import type { MinigameId, MinigameStanding, PlayerState } from './types';
+
+export type MinigameTouchControl = 'up' | 'left' | 'down' | 'right' | 'jump';
 
 interface RunnerState {
   playerId: number;
@@ -65,6 +66,7 @@ export class MinigameEngine {
   private readonly arenaGeometries = new Set<THREE.BufferGeometry>();
   private readonly arenaMaterials = new Set<THREE.Material>();
   private readonly keysDown = new Set<string>();
+  private readonly touchControls = new Set<MinigameTouchControl>();
   private onCompleteCallback: ((standings: MinigameStanding[]) => void) | null = null;
 
   private hasControlFocus(target: EventTarget | null): boolean {
@@ -85,6 +87,7 @@ export class MinigameEngine {
   };
   private readonly releaseKeys = () => {
     this.keysDown.clear();
+    this.touchControls.clear();
   };
   private readonly focusHandler = (e: FocusEvent) => {
     if (this.hasControlFocus(e.target)) this.releaseKeys();
@@ -114,17 +117,17 @@ export class MinigameEngine {
     return this.runners.filter((r) => r.alive).length;
   }
 
-  public getCameraPose(): { pos: THREE.Vector3; lookAt: THREE.Vector3 } {
-    if (this.activeId === 'cannon_circle') {
-      return {
-        pos: new THREE.Vector3(this.origin.x, this.origin.y + 13.5, this.origin.z + 13.0),
-        lookAt: new THREE.Vector3(this.origin.x, this.origin.y + 0.5, this.origin.z),
-      };
-    }
-    return {
-      pos: new THREE.Vector3(this.origin.x, this.origin.y + 13.2, this.origin.z + 12.2),
-      lookAt: new THREE.Vector3(this.origin.x, this.origin.y + 0.4, this.origin.z),
-    };
+  public getHumanPosition(): [number, number, number] | null {
+    const runner = this.runners.find((entry) => entry.isHuman);
+    return runner ? [runner.x, runner.y, runner.z] : null;
+  }
+
+  public getCameraPose(aspect: number): { pos: THREE.Vector3; lookAt: THREE.Vector3 } {
+    const cannon = this.activeId === 'cannon_circle';
+    const lookAt = this.origin.clone().add(new THREE.Vector3(0, cannon ? 0.5 : 0.4, 0));
+    const fit = Math.max(1, 0.98 / aspect);
+    const pos = lookAt.clone().add(new THREE.Vector3(0, cannon ? 13 : 12.8, cannon ? 13 : 12.2).multiplyScalar(fit));
+    return { pos, lookAt };
   }
 
   public triggerHumanJump(): void {
@@ -135,6 +138,11 @@ export class MinigameEngine {
       human.jumpCooldown = 0.35;
       sound.jump();
     }
+  }
+
+  public setTouchControl(control: MinigameTouchControl, held: boolean): void {
+    if (held && this.running) this.touchControls.add(control);
+    else this.touchControls.delete(control);
   }
 
   public start(
@@ -160,7 +168,7 @@ export class MinigameEngine {
     this.trackArenaResources(this.arenaContent);
 
     players.forEach((p, idx) => {
-      const rig = (p.partyLook ? createLobbyCharacter(p.colorNum, p.partyLook) : createPartyCharacter(p.colorNum, p.hat));
+      const rig = createLobbyCharacter(p.colorNum, p.partyLook);
       const theta = (idx / players.length) * Math.PI * 2 + Math.PI / 4;
       const pos = { x: Math.cos(theta) * 3.05, z: Math.sin(theta) * 3.05 };
       rig.root.position.set(pos.x, 0, pos.z);
@@ -343,11 +351,11 @@ export class MinigameEngine {
   private updateHumanInput(speed: number): { mx: number; mz: number } {
     let mx = 0;
     let mz = 0;
-    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) mz -= 1;
-    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) mz += 1;
-    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) mx -= 1;
-    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) mx += 1;
-    if (this.keysDown.has('Space')) this.triggerHumanJump();
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp') || this.touchControls.has('up')) mz -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown') || this.touchControls.has('down')) mz += 1;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft') || this.touchControls.has('left')) mx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight') || this.touchControls.has('right')) mx += 1;
+    if (this.keysDown.has('Space') || this.touchControls.has('jump')) this.triggerHumanJump();
     const len = Math.hypot(mx, mz);
     if (len > 0) {
       mx = (mx / len) * speed;
@@ -480,7 +488,7 @@ export class MinigameEngine {
         r.rig.root.rotation.y = Math.atan2(mx, mz);
       }
       r.rig.root.position.set(r.x, r.y, r.z);
-      r.rig.updateIdle(totalTime + r.playerId, Math.hypot(mx, mz) > 0.2, 0, r.y > 0.08);
+      r.rig.updateMotion(totalTime + r.playerId, r.y > 0 || r.vy > 0 ? 'jump' : Math.hypot(mx, mz) > 0.2 ? 'run' : 'idle');
 
       if (r.y < 0.95) {
         for (const b of this.cannonBalls) {
@@ -608,7 +616,9 @@ export class MinigameEngine {
         r.rig.root.rotation.y = Math.atan2(mx, mz);
       }
       r.rig.root.position.set(r.x, r.y, r.z);
-      r.rig.updateIdle(totalTime + r.playerId, Math.hypot(mx, mz) > 0.2, 0, r.y > 0.08);
+      const airborne = r.y > 0 || r.vy > 0;
+      const state = r.y < 0 && !hasFloor ? 'fall' : airborne ? 'jump' : Math.hypot(mx, mz) > 0.2 ? 'run' : 'idle';
+      r.rig.updateMotion(totalTime + r.playerId, state);
     }
   }
 
