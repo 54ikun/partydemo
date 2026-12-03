@@ -16,7 +16,7 @@ try {
   await page.getByRole('button', { name: '进入游戏', exact: true }).tap();
   await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   assert.equal(requests.some(url => /maps\/.*\.glb/.test(url)), false, '菜单不加载地图');
-  assert.equal(requests.some(url => /minigameEngine/.test(url)), false, '小游戏代码延后到进局');
+  assert.equal(requests.some(url => /minigames\/(host|plugins\/[^/]+\/session)/.test(url)), false, '小游戏代码延后到进局');
   await page.getByRole('button', { name: /单机.*进入本地大厅/ }).tap();
   await page.locator('[data-rule="maxPlayers"]').selectOption('4');
   for (let i = 0; i < 3; i++) await page.locator('[data-pl="add"]').tap();

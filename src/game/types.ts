@@ -130,13 +130,16 @@ export interface DroppedKeyState {
   z: number;
 }
 
-export type MinigameId = 'cannon_circle' | 'breaking_blocks';
+/** 对应 src/minigames/plugins 下的插件目录名。 */
+export type MinigameId = string;
 
 export interface MinigameStanding {
   playerId: number;
   rank: number;
   survivedSec: number;
   eliminated: boolean;
+  /** 仅 scoring 为 score 的小游戏提供。 */
+  score?: number;
   keysAwarded: number;
   itemAwarded: ItemId | null;
 }
@@ -200,6 +203,7 @@ export interface GameSnapshot {
   minigameId: MinigameId | null;
   minigameTimeLeft: number;
   minigameAliveCount: number;
+  minigameScore: number;
   minigameStandings: MinigameStanding[];
   awards: AwardResult[];
   winnerId: number | null;

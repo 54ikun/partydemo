@@ -33,7 +33,8 @@ import {
   NORMAL_ITEM_POOL,
   SUPER_ITEM_POOL,
 } from './config';
-import type { MinigameEngine } from './minigameEngine';
+import type { MinigameHost } from '../minigames/host';
+import { listMinigames, preloadMinigames } from '../minigames/registry';
 import { DICE_JUMP_BLEND, type CharacterMotion } from './originalMotions';
 import { sound } from './sound';
 import type {
@@ -47,7 +48,6 @@ import type {
   ItemId,
   MainMenuView,
   MatchPreset,
-  MinigameId,
   MinigameStanding,
   PlayerState,
   ReaperClaim,
@@ -159,10 +159,10 @@ export class BoardController {
   }
   private readonly aiDifficulty = new Map<number, number>();
   private boardVisuals: BoardVisualHandles | null = null;
-  private minigameEngine: MinigameEngine | null = null;
+  private minigameEngine: MinigameHost | null = null;
   private boardDice: BoardDice | null = null;
   private get visuals(): BoardVisualHandles { return this.boardVisuals!; }
-  public get minigame(): MinigameEngine { return this.minigameEngine!; }
+  public get minigame(): MinigameHost { return this.minigameEngine!; }
 
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
@@ -791,7 +791,10 @@ export class BoardController {
         this.notify();
         await afterNextPaint();
         if (this.disposed || request !== this.matchRequest) return;
-        const { MinigameEngine } = await withLoadDeadline(import('./minigameEngine'), abort);
+        const [{ MinigameHost }] = await withLoadDeadline(Promise.all([
+          import('../minigames/host'),
+          preloadMinigames(listMinigames().map((m) => m.id)),
+        ]), abort);
         if (this.disposed || request !== this.matchRequest) return;
         const visuals = buildBoardScene(this.scene, this.graph, { signal: abort.signal, onProgress: (loaded, total) => {
           if (request !== this.matchRequest || abort.signal.aborted) return;
@@ -803,7 +806,7 @@ export class BoardController {
         this.boardDice = new BoardDice();
         sound.prepareBoardDice();
         visuals.boardGroup.add(this.boardDice.root);
-        this.minigameEngine = new MinigameEngine(this.scene);
+        this.minigameEngine = new MinigameHost(this.scene);
         this.boardVisuals = visuals;
       }
       this.loadStage = 2;
@@ -1757,8 +1760,9 @@ export class BoardController {
   // ═══════════════════════════════════════════════════════════
 
   private enterMinigameIntro(): void {
-    const pool: MinigameId[] = ['cannon_circle', 'breaking_blocks'];
-    const chosen = pool[this.nextMinigameIdx % pool.length];
+    const pool = listMinigames(this.players.length);
+    if (pool.length === 0) throw new Error('没有支持当前人数的小游戏插件');
+    const chosen = pool[this.nextMinigameIdx % pool.length].id;
     this.nextMinigameIdx += 1;
 
     this.phase = 'minigame_intro';
@@ -1769,7 +1773,7 @@ export class BoardController {
       chosen,
       this.players,
       (standings) => this.handleMinigameComplete(standings),
-      this.preset.id === 'quick' ? 5.8 : 14,
+      { durationSec: this.preset.id === 'quick' ? 5.8 : undefined },
     );
     // Pause minigame ticking until intro finishes or user clicks "Start Minigame"
     this.minigame.group.visible = true;
@@ -2207,6 +2211,7 @@ export class BoardController {
       minigameId: this.minigameEngine?.getActiveId() ?? null,
       minigameTimeLeft: this.minigameEngine?.getTimeLeft() ?? 0,
       minigameAliveCount: this.minigameEngine?.getAliveCount() ?? 0,
+      minigameScore: this.minigameEngine?.getLocalScore() ?? 0,
       minigameStandings: this.minigameStandings,
       awards: this.awards,
       winnerId: this.winnerId,

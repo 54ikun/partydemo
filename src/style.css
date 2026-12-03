@@ -1984,13 +1984,22 @@ html, body {
 }
 .pp-minigame-dpad button:first-child { grid-column: 2; }
 .pp-minigame-dpad button:nth-child(2) { grid-column: 1; }
-.pp-minigame-touch [data-control='jump'] {
+.pp-minigame-touch [data-control='primary'] {
   position: absolute;
   bottom: max(14px, env(safe-area-inset-bottom));
   right: max(14px, env(safe-area-inset-right));
   width: 66px;
   height: 66px;
   border-radius: 50%;
+}
+.pp-minigame-touch [data-control='secondary'] {
+  position: absolute;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 78px);
+  right: calc(max(14px, env(safe-area-inset-right)) + 6px);
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  font-size: 15px;
 }
 .pp-mg-settings {
   position: absolute;

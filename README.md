@@ -29,7 +29,8 @@ npm start
 - `src/main.ts`：仅启动应用和注册热更新清理。
 - `src/app/`：应用生命周期、帧循环、场景环境、键盘与指针输入。
 - `src/domain/`：不依赖 DOM / Three.js 的大厅参数、伤害、奖励与排名规则。`.mjs` 与相邻 `.d.mts` 是为了浏览器和现有 JavaScript DS 同时复用，不要求额外测试编译器。
-- `src/game/`：已有棋盘、小游戏、角色与 UI 实现；保留成熟视觉与交互，尚有大型控制器，不能视为完全纯净的领域分层。
+- `src/game/`：已有棋盘、角色与 UI 实现；保留成熟视觉与交互，尚有大型控制器，不能视为完全纯净的领域分层。
+- `src/minigames/`：小游戏插件框架。`sdk.ts` 是插件唯一契约，`registry.ts` 自动发现 `plugins/*/`，`host.ts` 负责生命周期、输入、计时、名次、镜头与资源释放，`kit/` 是可选的共用工具（如跑跳角色）。每款小游戏一个目录，互不引用，也不引用棋盘、UI 或联机代码。
 - `src/infrastructure/assets/`：标准 GLTFLoader 适配；模型加载不再需要平台压缩纹理服务。
 - `src/display/`：已有尺寸和 UI 层适配。
 - `src/multiplayer/`：可选旧 Craft 联机适配，默认禁用。
@@ -44,11 +45,26 @@ npm start
 ## 新增和修改功能
 
 1. 规则数值 / 伤害 / 奖励先在 domain 内实现，增加测试后由控制器调用；不要把 THREE、音效、DOM 引入 domain。
-2. 新小游戏应隔离各自状态、输入和资源 ownership，再接入已有小游戏编排。不要把每个新玩法继续直接堆入 MinigameEngine。
+2. 新小游戏按下方「新增小游戏」做成独立插件，不修改宿主、棋盘或 UI。
 3. 场景里的独占材质/几何体需要 dispose，共享角色网格、纹理不能由单局清理误释放。
 4. UI 不要依靠每帧重建 DOM 展示计时；使用稳定节点和 textContent。
 5. 新平台服务必须通过适配层，不向 domain 引入平台会话和网络请求。
 6. 修改后先运行 check，再真实游玩受影响路径。CI 执行纯规则测试和构建，不代替 WebGL 和联机验收。
+
+### 新增小游戏
+
+新建 `src/minigames/plugins/<id>/`，目录名即 id（小写字母、数字、下划线），放两个文件：
+
+- `manifest.ts`：`export default defineManifest({...})`，声明名称、图标、玩法目标、HUD 提示、`scoring`（`survival` 按淘汰先后，`score` 按分数）、时长、人数范围、轮换顺序 `order`、动作按钮 `actions`（如 `{ primary: '跳跃' }`）和默认镜头。只放数据，菜单阶段即被加载。
+- `session.ts`：`export default defineSession((ctx) => ({ update, getPlayerPosition?, getCameraPose?, dispose? }))`。进局时才下载。
+
+无需注册，开发服务热更新或重新构建后即进入轮换；`enabled: false` 可暂时下架。约定：
+
+- 场景对象加到 `ctx.root`（场地本地坐标），其中网格自带的几何体与材质由宿主在局末释放；临时对象用 `ctx.disposeObject`。共享纹理从 `ctx.textures` 取用，勿释放。角色用 `ctx.spawnCharacter(id)`，由宿主释放。
+- `update(dt, time, intents)` 中，`intents` 只含本机（将来含远端）玩家的移动方向与 `primary` / `secondary` 动作；`control === 'ai'` 的玩家由插件自己决策。键位：WASD/方向键移动，Space 为 primary，F/Shift 为 secondary；触屏按钮依 `actions` 自动生成。
+- 淘汰调 `ctx.eliminate(id)`，计分调 `ctx.setScore(id, n)`，提前结束调 `ctx.finish()`。超时或生存模式只剩一人时宿主自动结算，名次规则在 `src/domain/minigame-ranking.mjs`，奖励仍由棋盘按名次发放。
+- 随机数用 `ctx.random()`（每局种子），音效用 `ctx.sfx(name)`。不要导入 `src/game/` 下的控制器、UI 或 `sound`，否则失去独立性。
+- 插件加载或运行出错时只记录错误并按当前状态结算本局，或移出轮换，不影响整场对局。
 
 ## 功能与限制
 

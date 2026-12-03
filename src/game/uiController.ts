@@ -7,9 +7,21 @@ import type { OnlineLobbySnapshot, OnlinePartySystem } from '../multiplayer/onli
 import { CHARACTER_COLOR_SWATCHES, ORIGINAL_CHARACTERS } from './assetSlots';
 import type { BoardController, BoardRouteChoice, ToastEvent } from './boardController';
 import { ITEMS_CATALOG, MATCH_PRESETS } from './config';
-import type { MinigameTouchControl } from './minigameEngine';
+import type { MinigameTouchControl } from '../minigames/input';
+import { getMinigameManifest } from '../minigames/registry';
+import type { MinigameAction, MinigameManifest } from '../minigames/sdk';
 import { sound } from './sound';
 import type { GameSnapshot, MainMenuView, PlayerState } from './types';
+
+const MINIGAME_ACTION_KEYS: Record<MinigameAction, string> = { primary: 'Space', secondary: 'F' };
+
+function describeMinigameControls(manifest: MinigameManifest, touch: boolean): string {
+  const actions = (['primary', 'secondary'] as const).filter((action) => manifest.actions?.[action]);
+  const parts = touch
+    ? actions.length ? [`右侧按钮${actions.map((action) => manifest.actions![action]).join(' / ')}`] : []
+    : actions.map((action) => `${MINIGAME_ACTION_KEYS[action]} ${manifest.actions![action]}`);
+  return `${touch ? '左侧方向键移动' : 'WASD 或方向键移动'}${parts.map((part) => `，${part}`).join('')}。`;
+}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -266,7 +278,8 @@ export class UiController {
         <button type="button" data-control="down" aria-label="下移">↓</button>
         <button type="button" data-control="right" aria-label="右移">→</button>
       </div>
-      <button type="button" data-control="jump">跳跃</button>
+      <button type="button" data-control="primary" hidden></button>
+      <button type="button" data-control="secondary" hidden></button>
     `;
     for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
       const control = button.dataset.control as MinigameTouchControl;
@@ -310,20 +323,25 @@ export class UiController {
     if (snap.loading) this.updateLoadingVisuals(snap.loading);
 
     // Update minigame live timer separately to avoid heavy DOM rebuild every frame
-    if (snap.phase === 'minigame_play') {
-      const title = snap.minigameId === 'cannon_circle' ? '加农炮圈' : '碎裂方块';
-      const tip = this.touch ? '' :
-        snap.minigameId === 'cannon_circle'
-          ? 'WASD/方向键躲避炮弹 · Space 跳跃翻越'
-          : 'WASD/方向键寻找稳固白砖 · Space 跨缝跳跃';
+    const manifest = getMinigameManifest(snap.minigameId);
+    if (snap.phase === 'minigame_play' && manifest) {
       this.minigameHud.className = 'pp-mg-hud';
       this.minigameTip.hidden = this.touch;
-      if (this.minigameTouch) this.minigameTouch.hidden = false;
+      if (this.minigameTouch) {
+        this.minigameTouch.hidden = false;
+        for (const button of this.minigameTouch.querySelectorAll<HTMLButtonElement>('[data-control="primary"], [data-control="secondary"]')) {
+          const label = manifest.actions?.[button.dataset.control as MinigameAction] ?? '';
+          if (button.textContent !== label) button.textContent = label;
+          button.hidden = !label;
+        }
+      }
       const texts: [HTMLElement, string][] = [
-        [this.minigameName, `\u{1F3AF} ${title}`],
+        [this.minigameName, `${manifest.icon} ${manifest.name}`],
         [this.minigameTime, `\u23F1 ${snap.minigameTimeLeft.toFixed(1)}s`],
-        [this.minigameAlive, `\u2764\uFE0F 存活 ${snap.minigameAliveCount}/${snap.players.length}`],
-        [this.minigameTip, tip],
+        [this.minigameAlive, manifest.scoring === 'score'
+          ? `\u2B50 得分 ${snap.minigameScore}`
+          : `\u2764\uFE0F 存活 ${snap.minigameAliveCount}/${snap.players.length}`],
+        [this.minigameTip, this.touch ? '' : manifest.hint],
       ];
       for (const [element, text] of texts) {
         if (element.textContent !== text) element.textContent = text;
@@ -1308,16 +1326,15 @@ export class UiController {
   }
 
   private renderMinigameIntro(mgId: ReturnType<BoardController['getSnapshot']>['minigameId']): void {
-    const isCannon = mgId === 'cannon_circle';
-    const title = isCannon ? '💣 回合末小游戏：加农炮圈' : '🧱 回合末小游戏：碎裂方块';
-    const goal = isCannon ? '绕开四周加农炮发射的炮弹。' : '注意变红的石板，跳过坠海留下的缺口。';
-    const controls = this.touch ? '左侧方向键移动，右侧按钮跳跃。' : 'WASD 或方向键移动，Space 跳跃。';
+    const manifest = getMinigameManifest(mgId);
+    if (!manifest) return;
+    const win = manifest.scoring === 'score' ? '时间结束时得分最高者获胜。' : '坚持到最后即可获胜。';
 
     this.minigameBanner.innerHTML = `
       <div class="pp-modal-card">
         <div class="pp-badge">${this.controller.getSnapshot().matchMode === 'mini' ? '全员 3D 乱斗 · 争夺本局胜利' : '全员 3D 乱斗 · 决定下回合行动顺位'}</div>
-        <h2 class="pp-modal-title">${title}</h2>
-        <p class="pp-modal-sub">${goal}${controls}坚持到最后即可获胜。</p>
+        <h2 class="pp-modal-title">${escapeHtml(`${manifest.icon} 回合末小游戏：${manifest.name}`)}</h2>
+        <p class="pp-modal-sub">${escapeHtml(manifest.goal + describeMinigameControls(manifest, this.touch) + win)}</p>
         <button id="btn-minigame-start" class="pp-primary-btn">🔥 立即开战</button>
       </div>
     `;
@@ -1336,7 +1353,7 @@ export class UiController {
           <div class="pp-result-row">
             <span class="pp-rank-num">#${s.rank}</span>
             <span class="pp-result-name" style="color:${player.colorHex}">${escapeHtml(player.name)}</span>
-            <span class="pp-result-val">⏱ ${s.survivedSec}s</span>
+            <span class="pp-result-val">${s.score === undefined ? `⏱ ${s.survivedSec}s` : `⭐ ${s.score}`}</span>
             <span class="pp-result-val">🔑 +${s.keysAwarded}</span>
             <span class="pp-result-item">${itemLabel}</span>
           </div>
