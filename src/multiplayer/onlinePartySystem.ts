@@ -4,7 +4,7 @@ import type { BoardTrialState as NetworkBoardState } from '../domain/network-boa
 // src/multiplayer/onlinePartySystem.ts — 海盗派对联机大厅与 DS 状态同步业务 System
 import { getStateCallbacks, type Room } from '@colyseus/sdk';
 import { connectDS } from './multiplayer';
-import { StandaloneSession, type StandaloneSnapshot } from './standaloneSession';
+import { StandaloneSession, type StandaloneSnapshot, type BoardPreparation } from './standaloneSession';
 import {
   checkMultiplayer,
   createRoom,
@@ -62,6 +62,9 @@ export interface OnlineRoomView {
   miniKind: string;
   miniTarget: number;
   board?: NetworkBoardState | null;
+  preparation?: BoardPreparation | null;
+  trialGeneration?: number;
+  notice?: string;
 }
 
 export interface DiagnosticSummary {
@@ -80,6 +83,7 @@ export interface AlreadyInRoomConflict {
 }
 
 export interface OnlineLobbySnapshot {
+  connectionState?: 'idle' | 'connected' | 'recovering' | 'disconnected';
   checkStatus: LobbyCheckStatus;
   statusMessage: string;
   busyAction: '' | 'creating' | 'joining' | 'leaving' | 'reconnecting';
@@ -196,7 +200,7 @@ export class OnlinePartySystem {
   public getSnapshot(): OnlineLobbySnapshot {
     if (this.standalone) return {
       ...this.standalone.getSnapshot(),
-      connectedRoom: this.roomView ? { ...this.roomView, players: this.roomView.players.map(player => ({ ...player })) } : null,
+      connectedRoom: this.standalone.getSnapshot().connectionState === 'connected' && this.roomView ? { ...this.roomView, players: this.roomView.players.map(player => ({ ...player })) } : null,
     };
     const rt = getRuntimeSnapshot();
     return {
@@ -382,8 +386,7 @@ export class OnlinePartySystem {
 
   public async reconnectLastRoom(): Promise<void> {
     if (this.standalone) {
-      const roomId = this.standalone.getSnapshot().disconnectedRoomId;
-      if (roomId) await this.standalone.connect(roomId);
+      await this.standalone.reconnect();
       return;
     }
     const targetId = this.disconnectedRoomId || this.activeLobbyRoomId;
@@ -616,6 +619,9 @@ export class OnlinePartySystem {
       finished: false, players, isHost: snapshot.hostSessionId === sessionId, isMyTurn: false,
       rules, chat: snapshot.chat, miniPhase: '', miniHit: false, miniKind: '', miniTarget: -1,
       board: snapshot.board ?? null,
+      preparation: snapshot.preparation ?? null,
+      trialGeneration: snapshot.trialGeneration,
+      notice: snapshot.notice,
     };
     this.onRoomStateSync?.(this.roomView);
     this.emitChange();

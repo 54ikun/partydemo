@@ -1,6 +1,6 @@
 import pirate from '../domain/maps/pirate.json';
 import ruins from '../domain/maps/rusty-ruins.json';
-import { LANDING_RULES } from '../domain/board-rewards.mjs';
+import { CANNON_KEY_COST, spaceAmount } from '../domain/board-rules.mjs';
 import type { BoardNode, BoardNodeType } from './types';
 
 export type BoardMapId = 'pirate' | 'wreck';
@@ -18,7 +18,7 @@ export const BOARD_MAPS = {
   },
 } as const;
 
-const sourceMaps = { pirate, wreck: ruins };
+export const sourceMaps = { pirate, wreck: ruins };
 const nodeTypes: BoardNodeType[] = [
   'path', 'start', 'heal', 'heal', 'key', 'key', 'skull', 'item', 'event', 'reaper', 'key', 'graveyard',
 ];
@@ -43,12 +43,12 @@ export function createBoardMap(map: BoardMapId) {
       name: origin.name,
       event: origin.event,
       eventObject: origin.eventObject,
-      amount: origin.kind === 2 || origin.kind === 4 ? LANDING_RULES.smallReward : LANDING_RULES.largeReward,
+      amount: spaceAmount(origin.kind),
       isWaterZone: map === 'pirate' && y < -0.3,
       canSpawnChest: type !== 'path' && type !== 'graveyard' && origin.edges.filter(([, transition]) => transition !== 2).length === 1,
       canSpawnWeaponCache: rewardSpace,
       edges: origin.edges.map(([to, transition]) => transition === 2
-        ? { to, moveType: 'cannon', keyCost: 10 }
+        ? { to, moveType: 'cannon', keyCost: CANNON_KEY_COST }
         : { to, moveType: 'walk' }),
     };
   });

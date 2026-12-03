@@ -64,6 +64,10 @@ export class UiController {
   private readonly topBar: HTMLDivElement;
   private readonly bottomDock: HTMLDivElement;
   private readonly bootOverlay: HTMLDivElement;
+  private readonly networkStatus = document.createElement('div');
+  private readonly networkStatusText = document.createTextNode('');
+  private readonly networkExit = document.createElement('button');
+  private inviteDraft = new URLSearchParams(location.search).get('room') || '';
   private readonly bootFillEl: HTMLDivElement;
   private readonly bootPercentEl: HTMLSpanElement;
   private readonly bootStepEl: HTMLDivElement;
@@ -221,6 +225,18 @@ export class UiController {
     this.controller.onStateChange = () => this.render();
     this.controller.onToast = (ev) => this.pushToast(ev);
     this.onlineParty.onChange = () => this.render();
+    this.networkExit.id = 'btn-network-exit';
+    this.networkExit.onclick = () => {
+      const preparation = this.onlineParty.getSnapshot().connectedRoom?.preparation;
+      if (preparation) this.onlineParty.sendLobby('board_load_cancel', { generation: preparation.generation });
+      else void this.onlineParty.leaveCurrentOrConflictRoom();
+    };
+    this.networkStatus.append(this.networkStatusText, this.networkExit);
+    this.networkStatus.id = 'network-status';
+    this.networkStatus.setAttribute('role', 'status');
+    this.networkStatus.style.cssText = 'position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:100;max-width:90%;padding:8px 12px;background:#172b3eee;color:white;border-radius:8px;pointer-events:auto;font-size:14px';
+    this.modalLayer.append(this.networkStatus);
+    if (this.inviteDraft) this.controller.setMenuView('multiplayer');
     this.render();
   }
 
@@ -318,6 +334,16 @@ export class UiController {
     this.syncMultiplayerPolling(snap.phase, snap.menuView);
     const mpSnap = this.onlineParty.getSnapshot();
     const previewState = this.controller.getPreviewState();
+    const preparation = mpSnap.connectedRoom?.preparation;
+    this.networkStatus.hidden = !mpSnap.connectedRoom && !mpSnap.disconnectedRoomId;
+    const statusText = preparation
+      ? `地图准备 #${preparation.generation} · ${Object.values(preparation.players).filter(status => status === 'ready').length}/${Object.keys(preparation.players).length} 已加载（90秒上限）`
+      : mpSnap.statusMessage;
+    const notice = mpSnap.connectedRoom?.notice;
+    this.networkStatusText.data = statusText + (notice ? ` · ${notice}` : '') + ' ';
+    const exitLabel = preparation ? '取消准备' : '退出房间';
+    if (this.networkExit.textContent !== exitLabel) this.networkExit.textContent = exitLabel;
+    this.networkExit.disabled = mpSnap.busyAction === 'leaving';
 
     this.bootOverlay.classList.toggle('hidden', !snap.loading);
     if (snap.loading) this.updateLoadingVisuals(snap.loading);
@@ -810,9 +836,9 @@ export class UiController {
         ? `
           <div class="pp-mp-alert-card">
             <b>📡 联机房间已断开</b>
-            <p>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 仍可尝试重连，或退出释放席位。` : `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 的席位不会保留，可重新加入，但不会恢复原身份或席位。`}</p>
+            <p>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 仍可尝试重连，或退出释放席位。` : `原房间 ${escapeHtml(mp.disconnectedRoomId.slice(0, 12))} 短断线席位最多保留60秒；恢复同一身份，也可退出。刷新页面会丢失内存凭据。`}</p>
             <div class="pp-btn-row">
-              <button id="btn-reconnect-room" class="pp-primary-btn compact" ${mp.busyAction ? 'disabled' : ''}>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '重连原房' : '重新加入'}</button>
+              <button id="btn-reconnect-room" class="pp-primary-btn compact" ${mp.busyAction || mp.connectionState === 'recovering' ? 'disabled' : ''}>${mp.connectionState === 'recovering' ? '正在自动恢复' : '重连原房'}</button>
               <button id="btn-leave-room" class="pp-danger-outline-btn" ${mp.busyAction ? 'disabled' : ''}>${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '退出占座' : '返回大厅'}</button>
             </div>
           </div>
@@ -885,6 +911,8 @@ export class UiController {
         <button id="btn-refresh-rooms" class="pp-secondary-btn inline" ${canOperate ? '' : 'disabled'}>🔄 刷新房间</button>
       </div>
 
+      <div class="pp-btn-row"><label>房间定位码（完整 roomId）<input id="invite-room-code" aria-label="房间定位码" maxlength="128" value="${escapeHtml(this.inviteDraft)}"></label><button id="btn-join-code" class="pp-secondary-btn inline" ${canOperate ? '' : 'disabled'}>按定位码加入</button></div>
+      <p>邀请只定位房间，不恢复身份；恢复凭据仅在当前页面内存，刷新不恢复。</p>
       <div class="pp-section-label">在线房间列表（最多 8 人同房）</div>
       <div class="pp-room-list">${roomsListHtml}</div>
 
@@ -893,6 +921,12 @@ export class UiController {
   }
 
   private bindMultiplayerEvents(): void {
+    this.titleOverlay.querySelector<HTMLInputElement>('#invite-room-code')?.addEventListener('input', event => {
+      this.inviteDraft = (event.target as HTMLInputElement).value;
+    });
+    this.titleOverlay.querySelector('#btn-join-code')?.addEventListener('click', () => {
+      void this.onlineParty.joinExistingRoom(this.inviteDraft.trim());
+    });
     this.titleOverlay.querySelector('#btn-menu-back')?.addEventListener('click', () => {
       this.controller.setMenuView('home');
     });
@@ -1188,8 +1222,8 @@ export class UiController {
     this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
-        <span class="pp-round-main">${snap.boardTrial ? '棋盘移动联机测试' : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
-        <span class="pp-round-sub">${snap.boardTrial ? '实验模式 · 落点停止，不结算' : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
+        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? 'C1 权威连续回合' : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
+        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? '受限切片 · 禁道具/地图机关/小游戏/终局' : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
         ${tideBadge}${wormBadge}
       </div>
       <div class="pp-players-row">${cards}</div>
@@ -1215,6 +1249,14 @@ export class UiController {
       const board = snap.boardTrial;
       const active = snap.players.find(player => player.id === snap.activePlayerId);
       const canRoll = snap.boardTrialCanAct && board.phase === 'await_roll';
+      if (board.mode === 'board_turns') {
+        const labels: Record<string, string> = { buy: `${board.window?.keyCosts?.buy ?? '费用未知'}钥匙开箱`, skip: '路过不开箱', stay: '继续步行/留在此格', fire: `${board.window?.keyCosts?.fire ?? '费用未知'}钥匙乘大炮`, keys: '死神：吸10钥匙', hp: '死神：吸8生命' };
+        const choices = board.window?.choices.filter((choice): choice is string => typeof choice === 'string') ?? [];
+        this.bottomDock.innerHTML = `<div class="pp-dock-status">第 ${board.round} 轮 · 当前 ${escapeHtml(active?.name ?? '')} · ${escapeHtml(board.phase)} · 窗口 ${escapeHtml(board.window?.id ?? '—')} · 截止 ${board.window ? escapeHtml(new Date(board.window.deadline).toLocaleTimeString()) : '—'}</div><div class="pp-empty-bag">${escapeHtml(board.limits ?? '')}<br>${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><div class="pp-dock-body"><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button>${choices.map(choice => `<button class="pp-tool-btn" data-board-choice="${escapeHtml(choice)}" ${snap.boardTrialCanAct ? '' : 'disabled'}>${escapeHtml(labels[choice] ?? choice)}</button>`).join('')}</div>`;
+        this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
+        this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-board-choice]').forEach(button => button.onclick = () => this.controller.chooseOnlineInteraction(button.dataset.boardChoice!));
+        return;
+      }
       const status = board.phase === 'landing_pending' ? '已抵达落点，实验停止；不结算格子、道具、机关、回合或小游戏。' : board.phase === 'branch_choice' ? (snap.boardTrialCanAct ? '请选择棋盘上的路线标记。' : `等待玩家 ${active?.name ?? ''} 选择路线。`) : board.phase === 'moving' ? `服务器移动中 · 剩余 ${board.remainingSteps} 步` : snap.boardTrialCanAct ? '轮到你掷骰，点数和移动由服务器决定。' : `等待玩家 ${active?.name ?? ''} 掷骰。`;
       this.bottomDock.innerHTML = `<div class="pp-dock-status">${escapeHtml(status)}</div><div class="pp-dock-body"><div class="pp-empty-bag">${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button></div>`;
       this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
@@ -1430,6 +1472,7 @@ export class UiController {
     this.onlineParty.closeLobby();
     this.topBar.remove();
     this.bottomDock.remove();
+    this.networkStatus.remove();
     this.bootOverlay.remove();
     this.titleOverlay.remove();
     this.modalContainer.remove();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createNetworkSession } from '../src/domain/network-session.mjs';
 import { createBoardTrial, applyBoardCommand, advanceBoard } from '../src/domain/network-board.mjs';
 
 test('默认骰子沿用当前游戏的2..8范围，且允许注入规则', () => {
@@ -15,6 +16,37 @@ test('默认骰子沿用当前游戏的2..8范围，且允许注入规则', () =
 const humans = [{ sessionId: 'second', slot: 1 }, { sessionId: 'first', slot: 0 }];
 const node = (kind, edges) => ({ kind, edges });
 const linear = { nodes: [node(1, [[1, 0]]), node(0, [[2, 0]]), node(4, [[3, 0]]), node(7, [[0, 0]])] };
+test('断线等待掷骰和分岔恢复同席，期限到达清席并取消实验', () => {
+  let time = 0;
+  const mapData = { nodes: [node(1, [[1, 0], [2, 0]]), node(0, [[0, 0]]), node(0, [[0, 0]])] };
+  const session = createNetworkSession({ maps: { pirate: mapData }, now: () => time, recoveryMs: 100 });
+  session.join('a', '甲'); session.join('b', '乙');
+  assert.equal(session.command('a', 'start_board_trial', {}).ok, true);
+  const generation = session.preparation.generation;
+  session.command('a', 'board_load_ready', { generation });
+  session.command('b', 'board_load_ready', { generation });
+  const original = structuredClone(session.board);
+  session.disconnect('a');
+  time = 50; session.tick();
+  assert.deepEqual(session.board, original);
+  assert.equal(session.command('a', 'roll_dice', {}).error, 'PLAYER_OFFLINE');
+  assert.equal(session.resume('a'), true);
+  assert.equal(session.lobby.players.a.slot, 0);
+  session.command('a', 'roll_dice', {});
+  time = session.board.nextStepAt;
+  session.tick();
+  assert.equal(session.board.phase, 'branch_choice');
+  const branch = structuredClone(session.board);
+  const disconnectedAt = time;
+  session.disconnect('a'); time = disconnectedAt + 99; session.tick();
+  assert.deepEqual(session.board, branch);
+  time = disconnectedAt + 100;
+  assert.equal(session.canResume('a'), false);
+  session.tick();
+  assert.equal(session.board, null);
+  assert.equal(session.lobby.players.a, undefined);
+});
+
 function setup(mapData = linear, value = 0) {
   let time = 1000;
   const deps = { mapData, random: () => value, now: () => time, minDice: 1, maxDice: 6 };

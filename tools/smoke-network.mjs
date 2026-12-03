@@ -19,7 +19,8 @@ try {
   await a.locator('#btn-create-room').click();
   await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.inOnlineRoom);
   await b.locator('#btn-refresh-rooms').click();
-  await b.locator('[data-join-room]').first().click();
+  const roomId = await a.locator('#room-code').textContent();
+  await b.locator(`[data-join-room="${roomId}"]`).click();
   await Promise.all(pages.map(page => page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.lobby.occupied === 2)));
   await b.locator('[data-pl="ready"]').click();
   await Promise.all(pages.map(page => page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.lobby.ready === 1)));

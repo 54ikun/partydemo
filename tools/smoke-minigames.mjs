@@ -39,4 +39,26 @@ try {
   assert.equal(game.minigamesCompleted, 2);
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(JSON.stringify({ kinds, phase: game.phase, completed: game.minigamesCompleted, errors }));
+  await page.locator('#btn-podium-home').click();
+  await page.getByRole('button', { name: /单机.*进入本地大厅/ }).click();
+  await page.locator('[data-rule="mode"]').selectOption('board');
+  await page.locator('[data-rule="rounds"]').selectOption('1');
+  // 固定骰子只为缩短完整棋盘→AI轮转→小游戏串联，不替换核心或动画。
+  await page.evaluate(() => { Math.random = () => 0; });
+  await page.locator('[data-pl="start"]').click();
+  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn');
+  for (let action = 0; action < 100; action++) {
+    const state = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
+    if (state.phase !== 'board_turn') break;
+    const route = page.locator('[data-board-route="0"]:visible').first();
+    if (await route.count()) await route.click();
+    else if (await page.locator('#btn-roll-dice:visible:enabled').count()) await page.locator('#btn-roll-dice').click();
+    const frame = await page.evaluate(() => window.__GAME_PROBE__.snapshot().frameCount);
+    await page.waitForFunction(frame => window.__GAME_PROBE__.snapshot().frameCount >= frame + 30, frame);
+  }
+  await page.waitForFunction(() => ['minigame_intro','minigame_play','minigame_result'].includes(window.__GAME_PROBE__.snapshot().game.phase), { timeout: 60000 });
+  assert.equal((await page.evaluate(() => window.__GAME_PROBE__.snapshot().game)).totalTurnsTaken, 4);
+  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'podium', { timeout: 60000 });
+  assert.equal(errors.length, 0, errors.join('\n'));
+  console.log('棋盘完整四人回合→小游戏→领奖台串联通过');
 } finally { await browser.close(); }

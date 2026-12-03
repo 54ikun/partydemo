@@ -13,12 +13,14 @@ import { BoardGraph } from './boardGraph';
 import type { BoardTrialState } from '../domain/network-board.mjs';
 import type { OnlineRoomView } from '../multiplayer/onlinePartySystem';
 import { boardWalkControls, findBoardSlot, planBoardWalk, tryBoardWalkCurve } from './boardSpacing';
-import { BOARD_MAPS, type BoardMapId } from './boardMaps';
+import { BOARD_MAPS, sourceMaps, type BoardMapId } from './boardMaps';
+import { GameSession } from './gameSession';
 import { BoardDice } from './boardDice';
 import { BoardEffects, type BoardEffectTask } from './boardEffects';
 import { COLORS, normalizeLook, type OriginalCharacterId } from '../domain/lobby-rules.mjs';
 import { resolveDamage } from '../domain/board-combat.mjs';
-import { LANDING_RULES, healedHp, minigameKeys, pickStatLeaders, rankPlayers, findGobletWinner } from '../domain/board-rewards.mjs';
+import { eventDamage } from '../domain/board-rules.mjs';
+import { LANDING_RULES, healedHp, minigameKeys, pickStatLeaders, rankPlayers } from '../domain/board-rewards.mjs';
 import { saveCheckpoint, type LobbyMatch, type MatchCheckpoint } from './lobbyState';
 import {
   buildBoardScene,
@@ -51,7 +53,6 @@ import type {
   MinigameStanding,
   PlayerState,
   ReaperClaim,
-  ReaperStealMode,
 } from './types';
 
 interface DroppedKeyVisual {
@@ -94,6 +95,157 @@ export class BoardController {
   private lobbyMatch: LobbyMatch | null = null;
   private checkpoint: MatchCheckpoint | null = null;
   private authoritativeBoard: BoardTrialState | null = null;
+  private localSession: GameSession | null = null;
+  private notifiedBlockedSession: GameSession | null = null;
+
+  private syncLocalSession(): void {
+    const state = this.localSession!.state;
+    for (const p of this.players) Object.assign(state.players[String(p.id)], {
+      nodeId: p.nodeId, keys: p.keys, hp: p.hp, maxHp: p.maxHp, goblets: p.goblets, hasCactus: p.hasCactus,
+    });
+    state.chestNodeId = this.chestNodeId;
+    state.reaperClaims = Object.fromEntries([...this.reaperClaims].map(([node, claim]) => [node, { ...claim, ownerId: String(claim.ownerId) }]));
+    state.droppedKeys = this.droppedKeys.map(({ state: d }) => ({ ownerId: String(d.ownerId), nodeId: d.nodeId, amount: d.amount }));
+  }
+
+  private projectLocalSession(): void {
+    const state = this.localSession!.state;
+    for (const p of this.players) {
+      const next = state.players[String(p.id)];
+      p.telemetry.keysGained += Math.max(0, next.keys - p.keys);
+      p.telemetry.keysLost += Math.max(0, p.keys - next.keys);
+      Object.assign(p, next);
+    }
+    this.chestNodeId = state.chestNodeId;
+    this.reaperClaims = new Map(Object.entries(state.reaperClaims).map(([node, claim]) => [Number(node), { ...claim, ownerId: Number(claim.ownerId) }]));
+    this.remainingSteps = state.remainingSteps;
+    this.lastDiceValue = state.diceValue;
+    this.placeChestVisual();
+    this.clearDroppedKeys();
+    for (const d of state.droppedKeys) {
+      const p = this.players[Number(d.ownerId)], nodeId = p.nodeId;
+      p.nodeId = d.nodeId;
+      this.spawnDroppedKeys(p, d.amount);
+      p.nodeId = nodeId;
+    }
+    this.rebuildStandingPositions();
+    this.syncAllPlayerPositionsImmediate();
+  }
+
+  private localCommand(type: string, payload: Record<string, unknown> = {}): void {
+    if (!this.localSession) return;
+    this.syncLocalSession();
+    const result = this.localSession.command(type, payload);
+    if (!result.ok) return;
+    this.consumeLocalTurn();
+  }
+
+  private consumeLocalTurn(): void {
+    const session = this.localSession!;
+    const state = session.state;
+    const events = state.events!.splice(0);
+    if (state.phase === 'blocked') {
+      this.activePrompt = null;
+      this.routeChoices = [];
+      this.turnStep = 'turn_end';
+      this.boardLocomotion = 'idle';
+      if (this.notifiedBlockedSession !== session) {
+        this.notifiedBlockedSession = session;
+        this.emitToast(`回合已停止：${state.notice}`, 'danger');
+      }
+      this.notify();
+      return;
+    }
+    const move = events.find(e => e.type === 'moved');
+    if (move?.edge) {
+      this.routeChoices = [];
+      this.activePrompt = null;
+      this.stepAlongEdge(this.getActivePlayer(), move.edge);
+      return;
+    }
+    for (const event of events) {
+      if (event.type === 'damage' && event.result) {
+        const player = this.players[Number(event.playerId)];
+        player.telemetry.damageReceived += event.result.damage;
+        this.hitFlashes.set(player.id, 1);
+        const landing = events.find(e => e.type === 'landing' && e.kind === 6);
+        const hazard = landing ? this.graph.getNode(landing.nodeId!).event : undefined;
+        if (hazard !== 'ExplosiveTrap' && hazard !== 'CraneEvent') sound.hit();
+      } else if (event.type === 'reaper_damage') this.players[Number(event.playerId)].telemetry.damageDealt += event.amount ?? 0;
+    }
+    this.projectLocalSession();
+    const landing = events.find(event => event.type === 'landing');
+    if (landing && landing.nodeId !== state.chestNodeId) {
+      const player = this.getActivePlayer();
+      const node = this.graph.getNode(landing.nodeId!);
+      if (node.type === 'key') {
+        sound.keyPickup();
+        this.emitToast(`${player.name} 踩中钥匙格，获得 ${node.amount} 把钥匙！`, 'good');
+      } else if (node.type === 'heal') {
+        sound.heal();
+        this.emitToast(`${player.name} 踩中治疗格，生命恢复至 ${player.hp} HP`, 'good');
+      } else if (node.type === 'skull') {
+        const names: Record<string, string> = { BearTrap: '捕兽夹', SpearTrap: '长矛陷阱', ExplosiveTrap: '炸药陷阱', CraneEvent: '落吊货物' };
+        const damage = events.find(event => event.type === 'damage' && event.playerId === state.turnSessionId);
+        if (node.event === 'ExplosiveTrap' || node.event === 'CraneEvent') sound.explosion();
+        this.emitToast(`${player.name} 触发${names[node.event ?? ''] ?? '陷阱'}，-${damage?.amount ?? 0} HP`, 'danger');
+      }
+    }
+    if (this.players.some(p => p.goblets >= this.preset.targetGoblets)) { this.enterAwardsPhase(); return; }
+    for (const [nodeId, claim] of Object.entries(state.reaperClaims)) this.visuals.setReaperTileColor(Number(nodeId), this.players[Number(claim.ownerId)].colorHex);
+    if (events.some(e => e.type === 'turn_finished')) {
+      this.totalTurnsTaken = state.completedTurns;
+      if (state.phase === 'round_pending') { this.enterMinigameIntro(); return; }
+      this.turnIndex = state.order.indexOf(state.turnSessionId);
+      this.beginPlayerTurn();
+      return;
+    }
+    if (state.phase === 'extension_pending') { this.resolveLandingTile(this.getActivePlayer()); return; }
+    if (state.phase === 'branch_choice' || state.phase === 'cannon_choice') {
+      const p = this.getActivePlayer();
+      const current = this.graph.getNode(p.nodeId);
+      const choices: BoardRouteChoice[] = state.phase === 'branch_choice'
+        ? state.branchOptions.map((edge, index) => ({ label: `路线 ${index + 1}`, edge, position: this.nodePosition(edge.to) }))
+        : [
+          { label: state.remainingSteps > 0 ? '继续步行' : '留在此格', edge: null, position: this.nodePosition(current.id).lerp(this.nodePosition(current.edges.find(e => e.moveType === 'walk')!.to), 0.72) },
+          { label: `大炮 · ${state.window?.keyCosts?.fire} 钥匙`, edge: current.edges.find(e => e.moveType === 'cannon')!, position: this.nodePosition(current.id).lerp(this.nodePosition(current.edges.find(e => e.moveType === 'cannon')!.to), 0.16), paid: true },
+        ];
+      if (p.isHuman) this.showRouteChoices(choices);
+      else {
+        const best = state.phase === 'cannon_choice'
+          ? (this.graph.shortestDistance(choices[1].edge!.to, this.chestNodeId) + 3 < this.graph.shortestDistance(p.nodeId, this.chestNodeId) ? 1 : 0)
+          : choices.reduce((best, choice, i) => {
+            const score = (edge: BoardEdge) => this.graph.shortestDistance(edge.to, this.chestNodeId, p.keys - (edge.keyCost ?? 0))
+              + (this.bloodTideTurns > 0 && this.graph.getNode(edge.to).isWaterZone && p.hp <= 15 ? 4 : 0)
+              + (edge.keyCost && p.keys - edge.keyCost < GAME_CONFIG.chestKeyCost ? 5 : 0);
+            return score(choice.edge!) < score(choices[best].edge!) ? i : best;
+          }, 0);
+        this.routeChoices = choices; this.turnStep = 'branch_choice'; this.chooseBoardRoute(best);
+      }
+    } else if (state.phase === 'chest_choice' || state.phase === 'reaper_choice') {
+      const chest = state.phase === 'chest_choice', p = this.getActivePlayer();
+      this.turnStep = chest ? 'chest_choice' : 'reaper_choice';
+      this.humanAutoTimer = this.lobbyMatch?.rules.turnSeconds ?? (this.preset.id === 'quick' ? 1.1 : 0);
+      this.activePrompt = {
+        kind: chest ? 'chest' : 'reaper', title: chest ? '发现宝藏箱！' : '死神领地契约',
+        subtitle: chest ? `消耗 ${state.chestKeyCost} 把钥匙兑换 1 座圣杯` : '选择对手踩中时的掠夺方式。',
+        options: chest ? [{ id: 'buy', label: `立即开箱 (-${state.chestKeyCost} 钥匙)` }, { id: 'skip', label: '先路过保留钥匙' }]
+          : [{ id: 'keys', label: '吸取 10 把钥匙' }, { id: 'hp', label: '吸取 8 点生命' }],
+      };
+      if (!p.isHuman) this.resolvePromptChoice(chest ? 'buy' : p.hp < 18 ? 'hp' : 'keys');
+    } else if (state.phase === 'landing_pending') {
+      this.turnStep = 'resolving_tile';
+      this.activePrompt = null;
+      this.boardLocomotion = 'idle';
+      const node = this.graph.getNode(this.getActivePlayer().nodeId);
+      if (node.event === 'CraneEvent' && node.eventObject) this.visuals.playCrane(node.eventObject, this.totalTime);
+      this.effects.spawnRingBurst(this.getSlotWorldPos(this.getActivePlayer()), 0xffd24d);
+    } else if (state.phase === 'moving') { this.turnStep = 'moving'; this.activePrompt = null; }
+    this.notify();
+  }
+  private preparingGeneration = 0;
+  private preparedGeneration = 0;
+  private preparationReadySent = false;
   private boardSessions: string[] = [];
   private selfSessionId = '';
   private trialRoomId = '';
@@ -102,8 +254,35 @@ export class BoardController {
   public commandSink: ((type: string, payload: unknown) => void) | null = null;
   public onLeaveBoardTrial: (() => void) | null = null;
 
+  private cancelLocalPreparation(): void {
+    // 服务器已取消或切换代次：只撤销本地任务，不发cancel、不离开房间。
+    this.preparingGeneration = 0;
+    this.preparedGeneration = 0;
+    this.preparationReadySent = false;
+    this.authoritativeBoard = null;
+    this.returnToMainMenu();
+    this.setMenuView('multiplayer');
+  }
+
   public applyOnlineRoom(room: OnlineRoomView | null): void {
-    const board = room?.board ?? null;
+    const preparation = room?.preparation;
+    if (preparation && this.preparingGeneration !== preparation.generation) {
+      if (this.preparingGeneration) this.cancelLocalPreparation();
+      this.preparingGeneration = preparation.generation;
+      this.preparationReadySent = false;
+    }
+    if (!preparation && this.preparingGeneration) {
+      const accepted = room?.board && room.trialGeneration === this.preparingGeneration;
+      this.preparingGeneration = 0;
+      if (accepted && this.boardPrepared && this.preparedGeneration === room.trialGeneration) {
+        this.authoritativeBoard = room.board!;
+        this.enterMatch();
+        this.notify();
+        return;
+      }
+      this.cancelLocalPreparation();
+    }
+    const board = room?.board ?? preparation?.board ?? null;
     if (!board || !room) {
       this.leavingTrialRoomId = '';
       if (this.authoritativeBoard) {
@@ -140,9 +319,14 @@ export class BoardController {
     this.turnIndex = Math.max(0, board.order.indexOf(board.turnSessionId));
     for (const player of this.players) {
       const state = board.players[this.boardSessions[player.id]];
-      if (state) { player.nodeId = state.nodeId; player.keys = state.keys; }
+      if (state) {
+        player.nodeId = state.nodeId; player.keys = state.keys;
+        player.hp = state.hp ?? player.hp; player.goblets = state.goblets ?? player.goblets;
+      }
       player.items = [];
     }
+    if (board.chestNodeId !== undefined) { this.chestNodeId = board.chestNodeId; this.placeChestVisual(); }
+    this.round = board.round ?? this.round;
     this.lastDiceValue = board.diceValue;
     this.remainingSteps = board.remainingSteps;
     this.turnStep = board.phase === 'await_roll' ? 'action_choice' : board.phase === 'branch_choice' ? 'branch_choice' : board.phase === 'moving' ? 'moving' : 'turn_end';
@@ -490,8 +674,13 @@ export class BoardController {
   }
 
   public returnToMainMenu(): void {
-    if (this.phase === 'loading') this.discardUnpreparedBoard();
-    const leavingTrial = this.authoritativeBoard !== null;
+    this.localSession = null;
+    if (this.phase === 'loading' && !this.boardPrepared) this.discardUnpreparedBoard();
+    const cancelGeneration = this.preparingGeneration;
+    this.preparingGeneration = 0;
+    this.preparedGeneration = 0;
+    if (cancelGeneration) this.commandSink?.('board_load_cancel', { generation: cancelGeneration });
+    const leavingTrial = this.authoritativeBoard !== null && !cancelGeneration;
     this.authoritativeBoard = null;
     if (leavingTrial) this.leavingTrialRoomId = this.trialRoomId;
     this.trialRoomId = '';
@@ -517,7 +706,7 @@ export class BoardController {
     }
     for (const rig of this.rigs.values()) rig.root.visible = false;
     this.phase = 'title';
-    this.menuView = 'home';
+    this.menuView = cancelGeneration ? 'multiplayer' : 'home';
     this.previewAnchor.visible = false;
     this.notify();
   }
@@ -670,21 +859,15 @@ export class BoardController {
     if (this.authoritativeBoard) {
       const board = this.authoritativeBoard;
       const option = board.branchOptions[index];
-      if (this.phase === 'board_turn' && board.turnSessionId === this.selfSessionId && board.phase === 'branch_choice' && option) this.commandSink?.('choose_branch', {to: option.to});
+      if (this.phase === 'board_turn' && board.turnSessionId === this.selfSessionId && board.phase === 'branch_choice' && option) this.commandSink?.('choose_branch', {to: option.to, ...(board.window ? { windowId: board.window.id } : {})});
       return;
     }
     const choice = this.routeChoices[index];
     if (this.phase !== 'board_turn' || this.turnStep !== 'branch_choice' || !choice) return;
     this.routeChoices = [];
-    const player = this.getActivePlayer();
     sound.click();
-    if (choice.edge) {
-      this.refreshPathGuide(choice.edge);
-      this.stepAlongEdge(player, choice.edge);
-    } else {
-      this.moveNextStep(player);
-      this.notify();
-    }
+    if (this.localSession?.state.phase === 'cannon_choice') this.localCommand('board_choice', { choice: choice.edge ? 'fire' : 'stay' });
+    else if (choice.edge) this.localCommand('choose_branch', { to: choice.edge.to });
   }
 
   public getPlayers(): PlayerState[] {
@@ -728,10 +911,11 @@ export class BoardController {
 
   public launchLocalLobby(match: LobbyMatch, checkpoint: MatchCheckpoint | null = null): void {
     if (this.phase !== 'title') return;
+    const sameLooks = this.lobbyMatch && JSON.stringify(this.lobbyMatch.seats.map(seat => seat.look)) === JSON.stringify(match.seats.map(seat => seat.look));
     this.lobbyMatch = match;
     this.checkpoint = checkpoint;
     this.preset = { id:match.rules.rounds===1?'quick':'party', label:match.rules.mode==='mini'?'仅限迷你游戏':'图板游戏', maxRounds:match.rules.rounds, targetGoblets:match.rules.trophies, desc:'' };
-    this.invalidateCharacterRigs();
+    if (!sameLooks) this.invalidateCharacterRigs();
     if (match.rules.map !== this.activeMap) {
       this.clearDroppedKeys();
       this.effects.clear();
@@ -754,7 +938,7 @@ export class BoardController {
 
   private writeCheckpoint(): void {
     if (!this.lobbyMatch || this.authoritativeBoard) return;
-    saveCheckpoint({match:this.lobbyMatch, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns});
+    saveCheckpoint({match:this.lobbyMatch, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns, reaperClaims: [...this.reaperClaims], droppedKeys: this.droppedKeys.map(d => d.state), cacheRespawn: this.weaponCacheRespawnTurns});
   }
 
   /** Only show the loader while there is actual scene or asset work. */
@@ -831,11 +1015,25 @@ export class BoardController {
       abort.abort();
       this.discardUnpreparedBoard();
       this.loadError = error instanceof Error ? error.message : '资源加载失败';
+      if (this.preparingGeneration) {
+        this.commandSink?.('board_load_failed', { generation: this.preparingGeneration });
+        this.emitToast(`地图准备失败：${this.loadError}；返回大厅后可重新启动重试`, 'danger');
+      }
       this.notify();
     }
   }
 
   private enterMatch(): void {
+    if (this.preparingGeneration) {
+      this.phase = 'loading';
+      this.preparedGeneration = this.preparingGeneration;
+      if (!this.preparationReadySent) {
+        this.preparationReadySent = true;
+        this.commandSink?.('board_load_ready', { generation: this.preparingGeneration });
+      }
+      this.notify();
+      return;
+    }
     if (this.authoritativeBoard) {
       this.checkpoint = null;
       this.phase = 'board_turn';
@@ -854,6 +1052,13 @@ export class BoardController {
       this.chestNodeId=saved.chest; this.weaponCacheNodeId=saved.cache;
       this.bloodTideTurns=saved.bloodTideTurns; this.wormTurns=saved.wormTurns;
       this.minigamesCompleted=saved.games; this.nextMinigameIdx=saved.games; this.totalTurnsTaken=saved.completedTurns;
+      this.reaperClaims = new Map(saved.reaperClaims ?? []);
+      this.weaponCacheRespawnTurns = saved.cacheRespawn ?? 0;
+      this.clearDroppedKeys();
+      for (const drop of saved.droppedKeys ?? []) {
+        const owner = this.players[drop.ownerId], node = owner.nodeId;
+        owner.nodeId = drop.nodeId; this.spawnDroppedKeys(owner, drop.amount); owner.nodeId = node;
+      }
       this.placeChestVisual(); this.placeWeaponCacheVisual(); this.rebuildStandingPositions(); this.syncAllPlayerPositionsImmediate();
     }
     this.writeCheckpoint();
@@ -862,6 +1067,14 @@ export class BoardController {
       this.updateCamera(0, true);
       return;
     }
+    this.localSession = new GameSession({ map: this.activeMap, mapData: sourceMaps[this.activeMap],
+      players: this.players.map(p => ({ sessionId: String(p.id), slot: this.turnOrder.indexOf(p.id), bot: !p.isHuman })),
+      generation: 1, now: () => this.totalTime * 1000, random: Math.random,
+      chestKeyCost: GAME_CONFIG.chestKeyCost, operationMs: Number.MAX_SAFE_INTEGER,
+    }, { mapData: sourceMaps[this.activeMap], now: () => this.totalTime * 1000, random: () => Math.random(), minDice: GAME_CONFIG.minDice, maxDice: GAME_CONFIG.maxDice });
+    this.syncLocalSession();
+    this.localSession.state.completedTurns = this.totalTurnsTaken;
+    this.localSession.state.round = this.round;
     this.phase = 'board_turn';
     this.updateCamera(0, true);
     this.beginPlayerTurn();
@@ -983,6 +1196,10 @@ export class BoardController {
     if (this.wormTurns > 0) this.applyWormAttack(p);
     this.refreshPathGuide();
 
+    if (this.localSession) {
+      this.syncLocalSession();
+      this.localSession.begin({ playerId: String(p.id), order: this.turnOrder.map(String), round: this.round });
+    }
     this.turnStep = 'action_choice';
     this.humanAutoTimer = this.lobbyMatch?.rules.turnSeconds ?? (this.preset.id === 'quick' ? 1.15 : 0);
     this.notify();
@@ -1055,23 +1272,12 @@ export class BoardController {
       return;
     }
 
-    if (kind === 'chest') {
+    if (this.localSession && (kind === 'chest' || kind === 'reaper')) {
       this.activePrompt = null;
-      if (optionId === 'buy' && p.keys >= GAME_CONFIG.chestKeyCost) {
-        this.claimTreasureChest(p);
-      } else {
-        this.emitToast(`${p.name} 决定暂不开箱`, 'info');
-      }
-      this.continueMovementAfterPass(p);
+      this.localCommand('board_choice', { choice: optionId });
       return;
     }
 
-    if (kind === 'reaper') {
-      this.activePrompt = null;
-      const mode: ReaperStealMode = optionId === 'hp' ? 'hp' : 'keys';
-      this.claimReaperTile(p, mode);
-      this.finishTurn();
-    }
   }
 
   private executeItem(user: PlayerState, itemId: ItemId, target: PlayerState | null): void {
@@ -1275,80 +1481,27 @@ export class BoardController {
     }
   }
 
+  public chooseOnlineInteraction(choice: string): void {
+    const board = this.authoritativeBoard;
+    if (board?.window && board.turnSessionId === this.selfSessionId) this.commandSink?.('board_choice', { windowId: board.window.id, choice });
+  }
+
   /** Trigger dice roll (real human button / Space key, or AI turn). */
   public rollDice(): void {
     if (this.authoritativeBoard) {
       const board = this.authoritativeBoard;
-      if (this.phase === 'board_turn' && board.phase === 'await_roll' && board.turnSessionId === this.selfSessionId) this.commandSink?.('roll_dice', {});
+      if (this.phase === 'board_turn' && board.phase === 'await_roll' && board.turnSessionId === this.selfSessionId) this.commandSink?.('roll_dice', board.window ? { windowId: board.window.id } : {});
       return;
     }
     if (this.phase !== 'board_turn' || this.turnStep !== 'action_choice') return;
     this.turnStep = 'rolling';
     this.activePrompt = null;
-    const value = GAME_CONFIG.minDice + Math.floor(Math.random() * (GAME_CONFIG.maxDice - GAME_CONFIG.minDice + 1));
+    this.syncLocalSession();
+    if (!this.localSession!.command('roll_dice').ok) return;
+    const value = this.localSession!.state.diceValue;
     this.diceRoll = { elapsed: 0, value, revealed: false };
     sound.boardDiceJump();
     this.notify();
-  }
-
-  private moveNextStep(p: PlayerState, arrived = false): void {
-    const current = this.graph.getNode(p.nodeId);
-    const cannon = current.edges.find((edge) => edge.moveType === 'cannon');
-    if (arrived && cannon && p.keys >= (cannon.keyCost ?? 0)) {
-      if (p.isHuman) {
-        const from = this.nodePosition(current.id);
-        const walk = current.edges.find((edge) => edge.moveType === 'walk')!;
-        const lookout = this.nodePosition(walk.to);
-        const walkLabel = from.clone().lerp(lookout, 0.72);
-        const cannonLabel = from.clone().lerp(this.nodePosition(cannon.to), 0.16);
-        this.showRouteChoices([
-          { label: this.remainingSteps > 0 ? '继续步行' : '留在此格', edge: null, position: walkLabel },
-          { label: `大炮 · ${cannon.keyCost} 钥匙`, edge: cannon, position: cannonLabel, paid: true },
-        ]);
-        return;
-      }
-      const currentDistance = this.graph.shortestDistance(current.id, this.chestNodeId);
-      const shortcutDistance = this.graph.shortestDistance(cannon.to, this.chestNodeId);
-      if (shortcutDistance + 3 < currentDistance) {
-        this.stepAlongEdge(p, cannon);
-        return;
-      }
-    }
-    if (this.remainingSteps <= 0) {
-      this.refreshPathGuide();
-      this.resolveLandingTile(p);
-      return;
-    }
-
-    const edgesToUse = current.edges.filter((edge) => edge.moveType !== 'cannon');
-
-    if (edgesToUse.length === 1) {
-      this.stepAlongEdge(p, edgesToUse[0]);
-      return;
-    }
-
-    if (p.isHuman) {
-      this.showRouteChoices(edgesToUse.map((edge, index) => ({
-        label: `路线 ${index + 1}`, edge, position: this.nodePosition(edge.to),
-      })));
-      return;
-    }
-
-    // AI picks branch minimizing distance to chest (with slight preference against flooded tiles when low HP)
-    let bestEdge = edgesToUse[0];
-    let bestScore = Infinity;
-    for (const e of edgesToUse) {
-      const dist = this.graph.shortestDistance(e.to, this.chestNodeId, p.keys - (e.keyCost ?? 0));
-      const nextNode = this.graph.getNode(e.to);
-      const tidePenalty = this.bloodTideTurns > 0 && nextNode.isWaterZone && p.hp <= 15 ? 4 : 0;
-      const costPenalty = e.keyCost && p.keys - e.keyCost < GAME_CONFIG.chestKeyCost ? 5 : 0;
-      const score = dist + tidePenalty + costPenalty;
-      if (score < bestScore) {
-        bestScore = score;
-        bestEdge = e;
-      }
-    }
-    this.stepAlongEdge(p, bestEdge);
   }
 
   private showRouteChoices(choices: BoardRouteChoice[]): void {
@@ -1367,8 +1520,6 @@ export class BoardController {
     this.boardLocomotion = cannon ? 'jump' : 'walk';
     if (cannon || !continuingWalk) this.boardWalkSpeed = 0;
     if (edge.keyCost && edge.keyCost > 0) {
-      p.keys = Math.max(0, p.keys - edge.keyCost);
-      p.telemetry.keysLost += edge.keyCost;
       sound.cannonFire();
       this.emitToast(`${p.name} 花费 ${edge.keyCost} 钥匙发射海盗大炮！`, 'gold');
     }
@@ -1413,34 +1564,11 @@ export class BoardController {
         this.activeTask = null;
         p.nodeId = edge.to;
         this.assignStandingPosition(p, to);
-        if (edge.moveType !== 'cannon' && targetNode.type !== 'path') this.remainingSteps -= 1;
-        this.pickupDroppedKeysAt(p, edge.to);
+        this.projectLocalSession();
         this.checkPassWeaponCache(p, edge.to);
-        // Check OnPass Treasure Chest
-        if (edge.to === this.chestNodeId && p.keys >= GAME_CONFIG.chestKeyCost) {
-          if (p.isHuman) {
-            this.boardLocomotion = 'idle';
-            this.boardWalkSpeed = 0;
-            this.turnStep = 'chest_choice';
-            this.humanAutoTimer = this.lobbyMatch?.rules.turnSeconds ?? (this.preset.id === 'quick' ? 1.1 : 0);
-            this.activePrompt = {
-              kind: 'chest',
-              title: '发现宝藏箱！',
-              subtitle: `消耗 ${GAME_CONFIG.chestKeyCost} 把钥匙即可兑换 1 座圣杯（当前持有 ${p.keys} 把）`,
-              options: [
-                { id: 'buy', label: `🏆 立即开箱 (-${GAME_CONFIG.chestKeyCost} 钥匙)`, accent: '#df943f' },
-                { id: 'skip', label: '先路过保留钥匙', accent: '#6c7a89' },
-              ],
-            };
-            this.refreshPathGuide();
-            this.notify();
-            return false;
-          }
-          // AI always buys chest when affordable
-          this.claimTreasureChest(p);
-        }
-
-        this.continueMovementAfterPass(p);
+        this.syncLocalSession();
+        this.localSession!.continue();
+        this.consumeLocalTurn();
         if (this.turnStep !== 'moving' || this.phase !== 'board_turn') {
           this.boardLocomotion = 'idle';
           this.boardWalkSpeed = 0;
@@ -1486,30 +1614,6 @@ export class BoardController {
     };
   }
 
-  private continueMovementAfterPass(p: PlayerState): void {
-    // Check immediate goblet victory mid-turn
-    if (p.goblets >= this.preset.targetGoblets) {
-      this.enterAwardsPhase();
-      return;
-    }
-    this.moveNextStep(p, true);
-  }
-
-  private claimTreasureChest(p: PlayerState): void {
-    p.keys -= GAME_CONFIG.chestKeyCost;
-    p.goblets += 1;
-    sound.chestFanfare();
-    const pos = this.graph.getNode(this.chestNodeId);
-    this.effects.spawnRingBurst(new THREE.Vector3(pos.x, pos.y + 0.4, pos.z), 0xffd24d);
-    this.emitToast(`🏆 ${p.name} 开启宝箱获得第 ${p.goblets} 座圣杯！`, 'gold');
-
-    // Relocate chest to a fresh distant node
-    this.chestNodeId = this.graph.pickChestNode(this.players.map((player) => player.nodeId), this.chestNodeId);
-    this.placeChestVisual();
-    this.refreshPathGuide();
-    this.notify();
-  }
-
   private checkPassWeaponCache(p: PlayerState, nodeId: number): void {
     if (nodeId !== this.weaponCacheNodeId || this.weaponCacheRespawnTurns > 0) return;
     const superItem = SUPER_ITEM_POOL[Math.floor(Math.random() * SUPER_ITEM_POOL.length)];
@@ -1539,29 +1643,6 @@ export class BoardController {
   private resolveLandingTile(p: PlayerState): void {
     this.turnStep = 'resolving_tile';
     const node = this.graph.getNode(p.nodeId);
-    if (node.id === this.chestNodeId) {
-      this.scheduleAfter(0.3, () => this.finishTurn());
-      return;
-    }
-
-    if (node.type === 'key') {
-      p.keys += node.amount;
-      p.telemetry.keysGained += node.amount;
-      sound.keyPickup();
-      this.effects.spawnRingBurst(this.getSlotWorldPos(p), 0xffd24d);
-      this.emitToast(`${p.name} 踩中钥匙格，获得 ${node.amount} 把钥匙！`, 'good');
-      this.scheduleAfter(0.42, () => this.finishTurn());
-      return;
-    }
-
-    if (node.type === 'heal') {
-      p.hp = healedHp(p.hp, p.maxHp, node.amount);
-      sound.heal();
-      this.effects.spawnRingBurst(this.getSlotWorldPos(p), 0x48d597);
-      this.emitToast(`${p.name} 踩中治疗格，生命恢复至 ${p.hp} HP`, 'good');
-      this.scheduleAfter(0.42, () => this.finishTurn());
-      return;
-    }
 
     if (node.type === 'item') {
       const item = NORMAL_ITEM_POOL[Math.floor(Math.random() * NORMAL_ITEM_POOL.length)];
@@ -1570,19 +1651,6 @@ export class BoardController {
       this.effects.spawnRingBurst(this.getSlotWorldPos(p), 0x4e94d4);
       this.emitToast(`${p.name} 踩中道具格，获得【${ITEMS_CATALOG[item].name}】！`, 'good');
       this.scheduleAfter(0.45, () => this.finishTurn());
-      return;
-    }
-
-    if (node.type === 'skull') {
-      const names: Record<string, string> = { BearTrap: '捕兽夹', SpearTrap: '长矛陷阱', ExplosiveTrap: '炸药陷阱', CraneEvent: '落吊货物' };
-      const hazard = names[node.event ?? ''] ?? '陷阱';
-      const damage = this.eventDamage(LANDING_RULES.minTrapDamage);
-      if (node.event === 'CraneEvent' && node.eventObject) this.visuals.playCrane(node.eventObject, this.totalTime);
-      if (node.event === 'ExplosiveTrap' || node.event === 'CraneEvent') sound.explosion();
-      else sound.hit();
-      this.emitToast(`${p.name} 触发${hazard}，-${damage} HP`, 'danger');
-      this.applyDamage(p, damage, null, true);
-      this.scheduleAfter(0.55, () => this.finishTurn());
       return;
     }
 
@@ -1601,66 +1669,11 @@ export class BoardController {
       return;
     }
 
-    if (node.type === 'reaper') {
-      const claim = this.reaperClaims.get(node.id);
-      if (!claim) {
-        if (p.isHuman) {
-          this.turnStep = 'reaper_choice';
-          this.humanAutoTimer = this.lobbyMatch?.rules.turnSeconds ?? (this.preset.id === 'quick' ? 1.1 : 0);
-          this.activePrompt = {
-            kind: 'reaper',
-            title: '死神领地契约',
-            subtitle: '你占领了这格。选择对手踩中时的掠夺方式。',
-            options: [
-              { id: 'keys', label: '🔑 吸取 10 把钥匙', sublabel: '对手踩中时向你进贡 10 钥匙', accent: '#df943f' },
-              { id: 'hp', label: '❤️ 吸取 8 点生命', sublabel: '对手踩中时扣 8 HP 并为你回血', accent: '#d94841' },
-            ],
-          };
-          this.notify();
-          return;
-        }
-        this.claimReaperTile(p, p.hp < 18 ? 'hp' : 'keys');
-        this.scheduleAfter(0.45, () => this.finishTurn());
-        return;
-      }
-
-      if (claim.ownerId !== p.id) {
-        const owner = this.players[claim.ownerId];
-        if (p.hasCactus) {
-          p.hasCactus = false;
-          this.rigs.get(p.id)?.setCactusVisible(false);
-          this.emitToast(`${p.name} 的仙人掌抵挡了 ${owner.name} 的死神领地掠夺！`, 'info');
-        } else if (claim.mode === 'keys') {
-          const stolen = Math.min(10, p.keys);
-          p.keys -= stolen;
-          p.telemetry.keysLost += stolen;
-          owner.keys += stolen;
-          owner.telemetry.keysGained += stolen;
-          sound.hit();
-          this.emitToast(`死神收租！${p.name} 被 ${owner.name} 吸走 ${stolen} 把钥匙！`, 'danger');
-        } else {
-          sound.hit();
-          this.applyDamage(p, 8, owner, false);
-          owner.hp = Math.min(owner.maxHp, owner.hp + 8);
-          this.emitToast(`死神吸血！${p.name} 被 ${owner.name} 吸走 8 HP！`, 'danger');
-        }
-      }
-      this.scheduleAfter(0.5, () => this.finishTurn());
-      return;
-    }
-
     this.scheduleAfter(0.32, () => this.finishTurn());
   }
 
-  private claimReaperTile(owner: PlayerState, mode: ReaperStealMode): void {
-    this.reaperClaims.set(owner.nodeId, { ownerId: owner.id, mode });
-    this.visuals.setReaperTileColor(owner.nodeId, owner.colorHex);
-    sound.portal();
-    this.emitToast(`${owner.name} 签下死神契约（${mode === 'keys' ? '吸钥匙' : '吸血'}）！`, 'gold');
-  }
-
   private eventDamage(min: number): number {
-    return min + Math.floor(Math.random() * 2);
+    return eventDamage(min);
   }
 
   private applyWormAttack(player: PlayerState): void {
@@ -1715,8 +1728,8 @@ export class BoardController {
   private spawnDroppedKeys(victim: PlayerState, amount: number): void {
     const node = this.graph.getNode(victim.nodeId);
     const mesh = createDroppedKeyMesh();
-    const ox = (Math.random() - 0.5) * 0.9;
-    const oz = (Math.random() - 0.5) * 0.9;
+    const ox = Math.sin(this.nextDropKeyId * 2.4) * 0.45;
+    const oz = Math.cos(this.nextDropKeyId * 2.4) * 0.45;
     mesh.position.set(node.x + ox, node.y + 0.05, node.z + oz);
     this.visuals.boardGroup.add(mesh);
 
@@ -1735,24 +1748,13 @@ export class BoardController {
   }
 
   private finishTurn(): void {
-    this.turnStep = 'turn_end';
-    this.totalTurnsTaken += 1;
-
-    // Check goblet victory
-    const gobletWinner = findGobletWinner(this.players, this.preset.targetGoblets);
-    if (gobletWinner) {
-      this.enterAwardsPhase();
+    if (this.localSession) {
+      this.syncLocalSession();
+      if (this.localSession.state.phase === 'extension_pending') this.localSession.continue();
+      else this.localSession.endExtension();
+      if (this.localSession.advance()) this.consumeLocalTurn();
       return;
     }
-
-    this.turnIndex += 1;
-    if (this.turnIndex < this.turnOrder.length) {
-      this.beginPlayerTurn();
-      return;
-    }
-
-    // All 4 players finished this round → Launch End-of-Round Minigame!
-    this.enterMinigameIntro();
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -2065,6 +2067,8 @@ export class BoardController {
       return;
     }
 
+    if (this.phase === 'board_turn' && this.localSession && !this.activeTask && !this.diceRoll && this.localSession.advance()) this.consumeLocalTurn();
+
     // Tick active choreography task
     if (this.activeTask) {
       this.activeTask(clampedDt);
@@ -2129,7 +2133,7 @@ export class BoardController {
     if (active && roll?.revealed && roll.elapsed >= diceJumpExitTime + DICE_JUMP_BLEND.exit) {
       this.diceRoll = null;
       this.turnStep = 'moving';
-      this.moveNextStep(active);
+      this.consumeLocalTurn();
     }
 
     // Tick minigame when active
@@ -2189,7 +2193,7 @@ export class BoardController {
       minigameLimit: this.lobbyMatch?.rules.minigames ?? 0,
       boardInitialized: this.boardVisuals !== null,
       loading: this.phase === 'loading'
-        ? { completed: this.loadStage, total: LOAD_STAGES.length, label: LOAD_STAGES[this.loadStage], loadedBytes: this.loadBytes, totalBytes: this.loadTotal, error: this.loadError }
+        ? { completed: this.loadStage, total: LOAD_STAGES.length, label: this.preparingGeneration && this.preparationReadySent ? '本机资源已就绪，等待其他玩家' : LOAD_STAGES[this.loadStage], loadedBytes: this.loadBytes, totalBytes: this.loadTotal, error: this.loadError }
         : null,
       menuView: this.menuView,
       modelPreviewActive: this.previewHandle !== null,

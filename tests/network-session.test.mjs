@@ -14,6 +14,11 @@ test('session orchestrates an explicitly limited board trial without coupling to
   assert.equal(session.command('host', 'start_board_trial', {}).ok, true);
   assert.equal(session.command('host', 'lobby_rules', { map: 'wreck' }).ok, false);
   assert.equal(session.command('guest', 'roll_dice', {}).ok, false);
+  const generation = session.preparation.generation;
+  assert.equal(session.board, null);
+  session.command('host', 'board_load_ready', { generation });
+  assert.equal(session.board, null);
+  session.command('guest', 'board_load_ready', { generation });
   assert.equal(session.command('host', 'roll_dice', {}).ok, true);
   const revision = session.lobby.revision;
   assert.equal(session.tick(), false);

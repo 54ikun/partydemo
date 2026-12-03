@@ -126,7 +126,7 @@ try {
     if (map === 'pirate') await restore(page, baseline, baseline.players[0].nodeId, mapData, {}, false, firstBranch);
     await rollTwo(page);
     const branch = page.getByRole('button', { name: '路线 1', exact: true });
-    await branch.waitFor();
+    await branch.waitFor().catch(async error => { console.error(JSON.stringify(await gameState(page)), errors); throw error; });
     assert.equal(await page.locator('.pp-route-marker:visible').count(), startNode.edges.length);
     assert.equal(await page.locator('.pp-modal-card:visible').count(), 0);
     assert.equal((await gameState(page)).lastDiceValue, 2);
@@ -178,7 +178,7 @@ try {
       const forkNode = mapData.nodes[forkApproach].edges[0][0];
       await restore(page, baseline, forkApproach, mapData);
       await rollTwo(page);
-      await branch.waitFor();
+      await branch.waitFor().catch(async error => { console.error(JSON.stringify(await gameState(page)), errors); throw error; });
       assert.equal((await gameState(page)).players[0].nodeId, forkNode);
       assert.equal((await gameState(page)).remainingSteps, 1);
       const oldRect = await branch.boundingBox();
@@ -210,7 +210,28 @@ try {
       assert.equal((await gameState(page)).players[0].keys, 52);
       assert.equal((await gameState(page)).players[0].goblets, 2);
     }
-    console.log(asset + ' passed');
+    // 存档fixture定位稀有路径；交互通过真实UI，非自然随机覆盖。
+    const approach = kind => mapData.nodes.findIndex(n => n.edges.length === 1 && mapData.nodes[n.edges[0][0]].kind !== 0
+      && mapData.nodes[n.edges[0][0]].edges.length === 1 && mapData.nodes[mapData.nodes[n.edges[0][0]].edges[0][0]].kind === kind);
+    const reaperApproach = approach(9);
+    assert.ok(reaperApproach >= 0);
+    await restore(page, baseline, reaperApproach, mapData);
+    await rollTwo(page);
+    await page.getByRole('button', { name: '吸取 8 点生命', exact: true }).click();
+    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.totalTurnsTaken > 0);
+    const chestApproach = approach(5) >= 0 ? approach(5) : approach(4);
+    const first = mapData.nodes[chestApproach].edges[0][0], chestTarget = mapData.nodes[first].edges[0][0];
+    const chestSave = structuredClone(baseline); chestSave.chest = chestTarget;
+    // restore的默认宝箱位置由显式保存后的baseline派生，随后直接替换该存档重新载入。
+    await page.locator('#btn-back-home').click();
+    chestSave.players[0].nodeId = chestApproach; chestSave.players[0].keys = 60; chestSave.cache = -1;
+    await page.evaluate(({key,saved}) => localStorage.setItem(key, JSON.stringify(saved)), {key,saved:chestSave});
+    await lobby(page); await page.locator('[data-pl="save"]').click(); await page.locator('[data-pl="resume"]').click(); await board(page);
+    await rollTwo(page);
+    await page.getByRole('button', { name: /立即开箱/ }).click();
+    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.players[0].goblets === 1);
+    assert.equal((await gameState(page)).players[0].keys, 20);
+    console.log(asset + ' passed（含fixture死神与宝箱UI）');
     await page.close();
   }
   assert.deepEqual(errors, []);

@@ -1,3 +1,5 @@
+import { createBoardTurns, applyTurnsCommand, advanceTurns } from './board-turns.mjs';
+import { CANNON_KEY_COST } from './board-rules.mjs';
 const STEP_MS = 250;
 const LANDING_NOTICE = '移动实验结束：尚未结算格子、回合、道具或小游戏。';
 
@@ -6,7 +8,7 @@ function optionsAt(state, mapData) {
   const node = mapData?.nodes?.[player.nodeId];
   if (!node || !Array.isArray(node.edges)) return null;
   return node.edges.map(([to, transition]) => ({
-    to, moveType: transition === 2 ? 'cannon' : 'walk', keyCost: transition === 2 ? 10 : 0,
+    to, moveType: transition === 2 ? 'cannon' : 'walk', keyCost: transition === 2 ? CANNON_KEY_COST : 0,
   })).filter((edge) => Number.isInteger(edge.to) && mapData.nodes[edge.to]
     && player.keys >= edge.keyCost);
 }
@@ -33,7 +35,8 @@ function step(state, edge, mapData, time) {
   state.revision += 1;
 }
 
-export function createBoardTrial({ map, mapData, players, random = Math.random, now = Date.now }) {
+export function createBoardTrial({ map, mapData, players, random = Math.random, now = Date.now, ...options }) {
+  if (options.mode === 'board_turns') return createBoardTurns({ map, mapData, players, random, now, ...options });
   const start = mapData?.nodes?.findIndex((node) => node.kind === 1) ?? -1;
   if (start < 0) throw new Error('地图缺少起点');
   if (!Array.isArray(players) || players.length === 0) throw new Error('缺少真人玩家');
@@ -54,6 +57,7 @@ export function createBoardTrial({ map, mapData, players, random = Math.random, 
 }
 
 export function applyBoardCommand(state, id, type, payload, { mapData, random = Math.random, now = Date.now, minDice = 2, maxDice = 8 }) {
+  if (state.mode === 'board_turns') return applyTurnsCommand(state, id, type, payload, { mapData, random, now, minDice, maxDice });
   const fail = (error) => ({ ok: false, error });
   if (!Object.hasOwn(state.players, id) || id !== state.turnSessionId) return fail('仅当前真人玩家可操作');
   if (payload !== undefined && (payload === null || typeof payload !== 'object' || Array.isArray(payload))) {
@@ -92,7 +96,8 @@ export function applyBoardCommand(state, id, type, payload, { mapData, random = 
   return fail('未知棋盘命令');
 }
 
-export function advanceBoard(state, { mapData, now = Date.now }) {
+export function advanceBoard(state, { mapData, now = Date.now, ...dependencies }) {
+  if (state.mode === 'board_turns') return advanceTurns(state, { mapData, now, ...dependencies });
   if (state.phase !== 'moving') return false;
   const time = now();
   if (!Number.isFinite(time) || time < state.nextStepAt) return false;

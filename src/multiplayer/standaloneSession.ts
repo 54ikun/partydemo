@@ -2,6 +2,14 @@ import { Client, type Room } from '@colyseus/sdk';
 import type { OnlineLobbySnapshot } from './onlinePartySystem';
 import type { BoardTrialState as NetworkBoardState } from '../domain/network-board.mjs';
 
+export interface BoardPreparation {
+  board: NetworkBoardState;
+  generation: number;
+  map: string;
+  deadline: number;
+  players: Record<string, 'loading' | 'ready'>;
+}
+
 export interface StandaloneSnapshot {
   protocolVersion: 1;
   revision: number;
@@ -14,6 +22,9 @@ export interface StandaloneSnapshot {
   }>;
   chat: { name: string; text: string }[];
   board?: NetworkBoardState | null;
+  preparation?: BoardPreparation | null;
+  trialGeneration?: number;
+  notice?: string;
 }
 
 type LobbyState = Omit<OnlineLobbySnapshot, 'connectedRoom'>;
@@ -23,7 +34,15 @@ export class StandaloneSession {
   private readonly httpEndpoint: string;
   private room: Room | null = null;
   private generation = 0;
+  private identity: { playerId: string; recoveryToken: string } | null = null;
+  private recovering = false;
+  private retryTimer: number | null = null;
+  private retryWake: (() => void) | null = null;
+  private readonly foreground = () => {
+    if (document.visibilityState === 'visible') this.room?.send('request_snapshot');
+  };
   private revision = -1;
+  private lastNotice = '';
   private sequence = 0;
   private disposed = false;
   private lobbyOpen = false;
@@ -42,6 +61,7 @@ export class StandaloneSession {
   public onSnapshot: ((snapshot: StandaloneSnapshot | null, roomId: string, sessionId: string) => void) | null = null;
 
   constructor() {
+    document.addEventListener('visibilitychange', this.foreground);
     const endpoint = new URL(import.meta.env.VITE_COLYSEUS_ENDPOINT || '/network', location.href);
     endpoint.protocol = endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:';
     this.client = new Client(endpoint.href.replace(/\/$/, ''));
@@ -50,7 +70,7 @@ export class StandaloneSession {
   }
 
   public getSnapshot(): LobbyState {
-    return { ...this.state, rooms: this.state.rooms.map(room => ({ ...room })) };
+    return { ...this.state, connectionState: this.room ? 'connected' : this.recovering ? 'recovering' : this.state.disconnectedRoomId ? 'disconnected' : 'idle', rooms: this.state.rooms.map(room => ({ ...room })) };
   }
 
   private emit(): void { if (!this.disposed) this.onChange?.(); }
@@ -72,7 +92,7 @@ export class StandaloneSession {
   public openLobby(): void {
     if (this.disposed) return;
     this.lobbyOpen = true;
-    void this.refreshCheck();
+    if (!this.room && !this.state.disconnectedRoomId) void this.refreshCheck();
   }
 
   public closeLobby(): void {
@@ -131,14 +151,15 @@ export class StandaloneSession {
     }
   }
 
-  public async connect(roomId?: string): Promise<void> {
-    if (this.disposed || this.room || this.state.busyAction || this.state.checkStatus !== 'ready') return;
+  public async connect(roomId?: string, recoveryToken?: string): Promise<void> {
+    if (this.disposed || this.room || this.state.busyAction || (this.recovering && !recoveryToken) || this.state.checkStatus !== 'ready') return;
     const generation = ++this.generation;
     this.state.busyAction = roomId ? 'joining' : 'creating';
-    this.state.statusMessage = roomId ? '正在加入独立大厅...' : '正在创建独立大厅...';
+    this.state.statusMessage = recoveryToken ? '正在恢复连接，可手动退出...' : roomId ? '正在加入独立大厅...' : '正在创建独立大厅...';
     this.emit();
     try {
-      const options = { protocolVersion: 1, name: this.state.playerName };
+      if (!recoveryToken) { this.identity = null; this.lastNotice = ''; }
+      const options = { protocolVersion: 1, name: this.state.playerName, ...(recoveryToken ? { recoveryToken } : {}) };
       const room = roomId ? await this.client.joinById(roomId, options) : await this.client.create('party', options);
       if (this.disposed || generation !== this.generation) {
         await room.leave().catch(() => undefined);
@@ -153,15 +174,20 @@ export class StandaloneSession {
       this.state.disconnectedRoomId = '';
       this.state.statusMessage = '已连接独立大厅；第二阶段仅支持棋盘移动实验，不结算格子、道具或小游戏，不提供完整联机对局';
       const current = () => !this.disposed && this.room === room && generation === this.generation;
+      room.onMessage('identity', (identity: { playerId: string; recoveryToken: string }) => {
+        if (current()) this.identity = identity;
+      });
       room.onMessage('snapshot', (snapshot: StandaloneSnapshot) => {
-        if (!current()) return;
+        if (!current() || !this.identity) return;
         if (snapshot.protocolVersion !== 1) {
           this.onToast?.('大厅快照协议不兼容，请退出并更新客户端', 'danger');
           return;
         }
         if (!Number.isInteger(snapshot.revision) || snapshot.revision <= this.revision) return;
         this.revision = snapshot.revision;
-        this.onSnapshot?.(snapshot, room.roomId, room.sessionId);
+        if (snapshot.notice && snapshot.notice !== this.lastNotice) this.onToast?.(snapshot.notice, 'info');
+        this.lastNotice = snapshot.notice || '';
+        this.onSnapshot?.(snapshot, room.roomId, this.identity?.playerId ?? room.sessionId);
         this.emit();
       });
       room.onMessage('command_result', (result: { sequence: number; ok: boolean; error?: string }) => {
@@ -174,7 +200,8 @@ export class StandaloneSession {
           HOST_ONLY: '仅房主可以执行此操作。',
         };
         const message = errors[result.error || ''] || `大厅操作失败：${result.error || '未知错误'}`;
-        this.state.statusMessage = message;
+        // 业务拒绝通过toast呈现，不覆盖传输连接状态；取消后的迟到ready是正常竞态。
+        if (result.error === 'STALE_LOAD_GENERATION') return;
         this.onToast?.(message, 'danger');
         this.emit();
       });
@@ -187,22 +214,37 @@ export class StandaloneSession {
         this.room = null;
         this.state.activeLobbyRoomId = '';
         this.state.disconnectedRoomId = room.roomId;
-        this.state.statusMessage = `连接已断开（${code}），原席位不保留；请重新加入房间，不会恢复原身份或席位。`;
-        this.onSnapshot?.(null, '', '');
+        if (code === 4001) {
+          this.identity = null;
+          this.state.statusMessage = '身份已由另一连接接管，请手动退出。';
+          this.onSnapshot?.(null, '', '');
+          this.emit();
+          return;
+        }
+        this.state.statusMessage = '连接中断，席位最多保留60秒；正在自动恢复，可手动退出。';
         this.onToast?.(this.state.statusMessage, 'danger');
-        this.startPolling();
         this.emit();
+        void this.recover(room.roomId);
       });
       room.send('request_snapshot');
       this.onToast?.('已进入独立联机大厅', 'good');
     } catch (error) {
       if (this.disposed || generation !== this.generation) return;
-      if (roomId && this.state.disconnectedRoomId === roomId) {
+      if (!recoveryToken && roomId && this.state.disconnectedRoomId === roomId) {
         this.state.disconnectedRoomId = '';
         this.state.activeLobbyRoomId = '';
       }
       this.startPolling();
-      this.state.statusMessage = error instanceof Error ? error.message : '连接独立大厅失败';
+      const detail = error instanceof Error ? error.message : '';
+      if (recoveryToken && /RECOVERY_EXPIRED|not found/i.test(detail)) {
+        this.identity = null;
+        this.onSnapshot?.(null, '', '');
+      }
+      this.state.statusMessage = /TRIAL_ALREADY_RUNNING/.test(detail) ? '房间正在准备或实验中，暂不能加入。'
+        : /LOBBY_FULL|full/i.test(detail) ? '房间已满员（含短断线保留席位）。'
+        : /not found|not available|invalid room/i.test(detail) ? '房间已失效或不存在，请检查完整定位码。'
+        : /RECOVERY_EXPIRED/.test(detail) ? '恢复凭据已失效，请退出后重新加入。'
+        : detail || '连接独立大厅失败';
       this.onToast?.(this.state.statusMessage, 'danger');
     } finally {
       if (!this.disposed && generation === this.generation) {
@@ -210,6 +252,38 @@ export class StandaloneSession {
         this.emit();
       }
     }
+  }
+
+  private async recover(roomId: string): Promise<void> {
+    if (this.recovering || !this.identity) return;
+    this.recovering = true;
+    const token = this.identity.recoveryToken;
+    const started = Date.now();
+    for (let attempt = 0; attempt < 9 && Date.now() - started < 55_000; attempt++) {
+      if (this.disposed || this.identity?.recoveryToken !== token || this.room) break;
+      this.state.statusMessage = `正在恢复连接（第${attempt + 1}/9次），可手动退出；席位保留最多60秒。`;
+      this.emit();
+      await new Promise<void>(resolve => {
+        this.retryWake = resolve;
+        this.retryTimer = window.setTimeout(resolve, Math.min(500 * 2 ** attempt, 8000));
+      });
+      this.retryWake = null;
+      this.retryTimer = null;
+      if (this.disposed || this.identity?.recoveryToken !== token) break;
+      await this.connect(roomId, token);
+      if (this.room) break;
+    }
+    this.recovering = false;
+    if (!this.room && !this.disposed && this.identity?.recoveryToken === token) {
+      this.state.statusMessage = '自动恢复已停止，席位可能已过期，请手动退出后重新加入。';
+      this.onSnapshot?.(null, '', '');
+    }
+    this.emit();
+  }
+
+  public async reconnect(): Promise<void> {
+    if (this.recovering || !this.identity || !this.state.disconnectedRoomId) return;
+    await this.recover(this.state.disconnectedRoomId);
   }
 
   public send(type: string, payload: unknown = {}): void {
@@ -220,6 +294,11 @@ export class StandaloneSession {
   public async leave(): Promise<void> {
     if (this.disposed || this.state.busyAction === 'leaving') return;
     const generation = ++this.generation;
+    const recovery = this.identity;
+    const recoveryRoomId = this.state.disconnectedRoomId;
+    this.identity = null;
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryWake?.();
     const room = this.room;
     this.room = null;
     this.state.busyAction = 'leaving';
@@ -228,10 +307,15 @@ export class StandaloneSession {
     this.onSnapshot?.(null, '', '');
     this.emit();
     try {
-      await room?.leave();
+      if (room) await room.leave();
+      else if (recovery && recoveryRoomId) {
+        const resumed = await this.client.joinById(recoveryRoomId, { protocolVersion: 1, recoveryToken: recovery.recoveryToken });
+        resumed.reconnection.enabled = false;
+        await resumed.leave();
+      }
       if (!this.disposed) this.state.statusMessage = '已退出独立大厅';
     } catch {
-      if (!this.disposed) this.state.statusMessage = '本地连接已关闭；服务端将于断线检测后释放席位';
+      if (!this.disposed) this.state.statusMessage = '本地已退出，当前网络无法通知服务端；保留席位将在断线检测后最多60秒释放';
     } finally {
       if (!this.disposed && generation === this.generation) {
         this.state.busyAction = '';
@@ -255,6 +339,10 @@ export class StandaloneSession {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.identity = null;
+    document.removeEventListener('visibilitychange', this.foreground);
+    if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.retryWake?.();
     ++this.generation;
     this.stopPolling();
     for (const request of this.requests) request.abort();

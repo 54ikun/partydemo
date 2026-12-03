@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+import * as turns from '../src/domain/board-turns.mjs';
+
+test('核心落格事件只消费一次表现反馈，宝箱抑制底格，复活陷阱仍提示原机关；blocked每会话只提示一次', () => {
+  const source = readFileSync(new URL('../src/game/boardController.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {}, sounds = [], toasts = [];
+  const sound = Object.fromEntries(['hit','keyPickup','heal','explosion'].map(name => [name, () => sounds.push(name)]));
+  vm.runInNewContext(compiled, { exports, require: () => ({ MathUtils: { degToRad: n => n * Math.PI / 180 }, sound }) });
+  const controller = Object.create(exports.BoardController.prototype);
+  for (const [kind, type, event, expectedSound, expectedText] of [
+    [4,'key',null,'keyPickup',/获得 3 把钥匙/],
+    [2,'heal',null,'heal',/生命恢复至 30 HP/],
+    [6,'skull','BearTrap','hit',/捕兽夹，-7 HP/],
+    [6,'skull','SpearTrap','hit',/长矛陷阱，-7 HP/],
+    [6,'skull','ExplosiveTrap','explosion',/炸药陷阱，-7 HP/],
+    [6,'skull','CraneEvent','explosion',/落吊货物，-7 HP/],
+  ]) {
+    const mapData = { nodes: [{kind:1,edges:[[1,0]]},{kind,edges:[[0,0]]},{kind:11,edges:[[0,0]]}] };
+    const deps = { mapData, now: () => 1000, random: () => 0 };
+    const state = turns.createBoardTurns({ ...deps, map:'fixture', generation:1, local:true, players:[{sessionId:'0',slot:0},{sessionId:'1',slot:1}] });
+    state.chestNodeId = 0; state.players['0'].nodeId = 1; state.players['0'].hp = kind === 6 ? 1 : 29;
+    state.phase = 'moving'; state.window = null; state.remainingSteps = 0; state.nextStepAt = 0;
+    turns.advanceTurns(state, deps);
+    const player = { ...state.players['0'], name:'玩家', id:0, telemetry:{damageReceived:0} };
+    Object.assign(controller, { localSession:{state}, players:[player], preset:{targetGoblets:99}, hitFlashes:new Map(),
+      graph:{ getNode: id => id === 1 ? {type,event,amount:3} : {type:'graveyard'} },
+      boardVisuals:{ spawn: null }, projectLocalSession() {}, getActivePlayer: () => player,
+      getSlotWorldPos() {}, effects:{spawnRingBurst() {}}, notify() {}, emitToast: text => toasts.push(text) });
+    const before = JSON.stringify(state.players);
+    sounds.length = 0; toasts.length = 0;
+    controller.consumeLocalTurn();
+    assert.ok(sounds.includes(expectedSound)); assert.match(toasts[0], expectedText);
+    assert.equal(JSON.stringify(state.players), before);
+    const count = sounds.length;
+    controller.consumeLocalTurn(); assert.equal(sounds.length,count); assert.equal(toasts.length,1);
+    state.events.push({type:'landing',nodeId:0,kind});
+    controller.consumeLocalTurn(); assert.equal(toasts.length,1);
+  }
+  const state = controller.localSession.state;
+  state.phase = 'blocked'; state.notice = '地图异常，已安全停止';
+  toasts.length = 0;
+  for (let i=0;i<10;i++) controller.consumeLocalTurn();
+  assert.equal(toasts.length,1); assert.match(toasts[0],/回合已停止.*地图异常/);
+  assert.equal(controller.turnStep,'turn_end'); assert.equal(controller.activePrompt,null);
+  controller.localSession = {state:structuredClone(state)};
+  controller.consumeLocalTurn(); assert.equal(toasts.length,2);
+});
+
+test('单机存档保存读取死神、掉落和补给状态，拒绝畸形扩展并兼容无扩展旧档', () => {
+  const source = readFileSync(new URL('../src/game/lobbyState.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {}, storage = new Map();
+  vm.runInNewContext(compiled, { exports, localStorage: { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k) ?? null },
+    require: name => name.includes('lobby-rules') ? { normalizeRules: r => r, cleanName: n => n, normalizeLook: l => l } : name.includes('boardMaps') ? { getMapNodeCount: () => 71 } : name.includes('board-rewards') ? { LANDING_RULES: { bloodTideRounds: 2, wormRounds: 1 } } : {} });
+  const saved = { match: { rules: { maxPlayers: 2, map: 'pirate' }, seats: [{slot:0,self:true,bot:false,name:'a',look:{},difficulty:2},{slot:1,self:false,bot:true,name:'b',look:{},difficulty:2}] },
+    players: [0,1].map(id => ({id,nodeId:0,hp:30,keys:35,goblets:0,telemetry:{},items:[]})), order:[0,1], round:1, games:0, completedTurns:2,chest:2,cache:-1,bloodTideTurns:0,wormTurns:0,
+    reaperClaims:[[9,{ownerId:0,mode:'hp'}]],droppedKeys:[{ownerId:1,nodeId:4,amount:8}],cacheRespawn:2 };
+  exports.saveCheckpoint(saved);
+  const restored = JSON.parse(JSON.stringify(exports.readCheckpoint()));
+  assert.deepEqual(restored.reaperClaims, saved.reaperClaims); assert.deepEqual(restored.droppedKeys,saved.droppedKeys); assert.equal(restored.cacheRespawn,2);
+  exports.saveCheckpoint({...saved,reaperClaims:[[9,{ownerId:99,mode:'hp'}]]}); assert.equal(exports.readCheckpoint(),null);
+  delete saved.reaperClaims; delete saved.droppedKeys; delete saved.cacheRespawn;
+  exports.saveCheckpoint(saved); assert.ok(exports.readCheckpoint());
+});
+
+test('实际GameSession复用核心且动画确认不重复扣费；本地AI席位与整轮屏障', () => {
+  const source = readFileSync(new URL('../src/game/gameSession.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, require: () => turns, Date });
+  let time = 0;
+  const deps = { mapData: { nodes: [{ kind: 1, edges: [[1, 0]] }, { kind: 4, edges: [[0, 0]] }] }, now: () => time, random: () => 0, minDice: 1, maxDice: 1 };
+  const session = new exports.GameSession({ ...deps, map: 'fixture', generation: 1, players: [{ sessionId: '0', slot: 0 }, { sessionId: '1', slot: 1, bot: true }] }, deps);
+  session.state.chestNodeId = 1; session.state.players['0'].keys = 60;
+  assert.equal(session.command('roll_dice').ok, true); time = 250; session.advance();
+  assert.equal(session.state.phase, 'arrival_pending'); session.continue();
+  assert.equal(session.command('board_choice', { choice: 'buy' }).ok, true);
+  const keys = session.state.players['0'].keys;
+  session.continue(); session.continue(); assert.equal(session.state.players['0'].keys, keys);
+  time += 250; session.advance(); time += 600; session.advance();
+  assert.equal(session.state.turnSessionId, '1'); assert.equal(session.state.completedTurns, 1);
+  session.command('roll_dice'); time += 250; session.advance(); session.continue(); time += 250; session.advance();
+  if (session.state.window) session.command('board_choice', { choice: 'skip' });
+  time += 1000; session.advance(); time += 1000; session.advance();
+  assert.equal(session.state.completedTurns, 2); assert.equal(session.state.phase, 'round_pending');
+});
+
+// 执行真实客户端类，只替换SDK和浏览器边界，确定性驱动重试而不等待一分钟。
+function setup() {
+  const timers = [];
+  const rooms = [];
+  const client = {
+    calls: 0, failure: '',
+    async create() { return makeRoom(); },
+    async joinById() { this.calls++; if (this.failure) throw new Error(this.failure); return makeRoom(); },
+  };
+  function makeRoom() {
+    const handlers = {};
+    const room = { roomId: 'room', sessionId: 'connection', reconnection: {},
+      onMessage(type, callback) { handlers[type] = callback; },
+      onError() {}, onLeave(callback) { this.closed = callback; },
+      send() {}, async leave() {},
+      message(type, value) { handlers[type]?.(value); },
+    };
+    rooms.push(room);
+    return room;
+  }
+  const exports = {};
+  const source = readFileSync(new URL('../src/multiplayer/standaloneSession.ts', import.meta.url), 'utf8').replace('import.meta.env.VITE_COLYSEUS_ENDPOINT', 'undefined');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(compiled, { exports, Error, require: () => ({ Client: class { constructor() { return client; } } }), URL, location: { href: 'http://127.0.0.1/' }, document: { addEventListener() {}, removeEventListener() {} }, window: { setTimeout(callback) { timers.push(callback); return timers.length; }, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {} } });
+  const session = new exports.StandaloneSession();
+  session.state.checkStatus = 'ready';
+  const snapshots = []; const notices = [];
+  session.onSnapshot = value => snapshots.push(value);
+  session.onToast = text => notices.push(text);
+  const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const step = async () => { timers.shift()?.(); await flush(); };
+  return { session, client, rooms, snapshots, notices, flush, step };
+}
+async function connect(env) {
+  await env.session.connect();
+  env.rooms[0].message('identity', { playerId: 'player', recoveryToken: 'secret' });
+  env.rooms[0].message('snapshot', { protocolVersion: 1, revision: 1, board: { phase: 'await_roll' } });
+}
+
+test('C1真实UI渲染使用权威窗口费用，而非固定40或10', () => {
+  const source = readFileSync(new URL('../src/game/uiController.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_ENABLE_CRAFT_ONLINE', 'undefined');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, require: () => ({}) });
+  const ui = Object.create(exports.UiController.prototype);
+  ui.bottomDock = { innerHTML: '', querySelector() { return null; }, querySelectorAll() { return []; } };
+  for (const [choice,cost,text] of [['buy',17,'17钥匙开箱'],['fire',10,'10钥匙乘大炮']]) {
+    ui.renderBottomDock({ boardTrial: { mode: 'board_turns', round: 1, phase: 'chest_choice', window: { id: '1:2', deadline: 5000, choices: [choice], keyCosts: {[choice]:cost} }, notice: '', diceValue: 2 }, players: [], boardTrialCanAct: true });
+    assert.ok(ui.bottomDock.innerHTML.includes(text));
+    if (choice==='buy') assert.ok(!ui.bottomDock.innerHTML.includes('40钥匙开箱'));
+  }
+});
+
+test('准备代次直接切换只清理本地任务，不向新代次发送取消或误退房', () => {
+  const source = readFileSync(new URL('../src/game/boardController.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, require: () => ({ MathUtils: { degToRad: n => n * Math.PI / 180 }, sound: { click() {} } }) });
+  const controller = Object.create(exports.BoardController.prototype);
+  const commands = []; const leaves = [];
+  Object.assign(controller, { preparingGeneration: 1, preparedGeneration: 1, authoritativeBoard: {}, phase: 'loading', matchRequest: 10,
+    loadAbort: { abort() { controller.aborted = true; } }, rigs: new Map(), boardPrepared: false,
+    previewAnchor: {}, discardUnpreparedBoard() {}, notify() {},
+    commandSink: (...args) => commands.push(args), onLeaveBoardTrial: () => leaves.push(true),
+    setMenuView(view) { this.menuView = view; },
+    launchLocalLobby() { this.phase = 'loading'; },
+  });
+  const room = { lobbyRoomId: 'room', dsSessionId: 'a', rules: {}, players: [{ sessionId: 'a', slot: 0 }], preparation: { generation: 2, board: { map: 'pirate' } } };
+  controller.applyOnlineRoom(room);
+  assert.equal(controller.menuView, 'multiplayer');
+  assert.equal(controller.preparingGeneration, 2);
+  assert.equal(controller.phase, 'loading');
+  assert.equal(controller.matchRequest, 11);
+  assert.equal(controller.aborted, true);
+  assert.deepEqual(commands, []); assert.deepEqual(leaves, []);
+});
+
+test('恢复中保留投影但连接状态真实断开，耗尽后清除投影且可手动恢复', async () => {
+  const env = setup(); await connect(env);
+  env.client.failure = '网络不可达';
+  env.rooms[0].closed(1006);
+  assert.equal(env.session.getSnapshot().connectionState, 'recovering');
+  assert.notEqual(env.snapshots.at(-1), null);
+  await env.session.reconnect();
+  assert.equal(env.client.calls, 0);
+  for (let i = 0; i < 9; i++) await env.step();
+  assert.equal(env.client.calls, 9);
+  assert.equal(env.session.getSnapshot().connectionState, 'disconnected');
+  assert.equal(env.snapshots.at(-1), null);
+  env.client.failure = '';
+  const retry = env.session.reconnect(); await env.step(); await retry;
+  assert.equal(env.session.getSnapshot().connectionState, 'connected');
+  env.session.dispose();
+});
+
+test('凭据过期立即结束恢复并清除旧棋盘，不继续并发重试', async () => {
+  const env = setup(); await connect(env);
+  env.client.failure = 'RECOVERY_EXPIRED';
+  env.rooms[0].closed(1006); await env.step();
+  assert.equal(env.client.calls, 1);
+  assert.equal(env.snapshots.at(-1), null);
+  assert.equal(env.session.getSnapshot().connectionState, 'disconnected');
+  assert.match(env.session.getSnapshot().statusMessage, /凭据已失效/);
+  await env.session.reconnect();
+  assert.equal(env.client.calls, 1);
+  env.session.dispose();
+});
+
+test('准备notice独立于连接状态，相同notice不重复消费，清空后新事件可见', async () => {
+  const env = setup(); await connect(env);
+  const room = env.rooms[0];
+  room.message('snapshot', { protocolVersion: 1, revision: 2, notice: '准备取消' });
+  room.message('snapshot', { protocolVersion: 1, revision: 3, notice: '准备取消' });
+  assert.equal(env.notices.filter(value => value === '准备取消').length, 1);
+  assert.match(env.session.getSnapshot().statusMessage, /已连接/);
+  room.message('command_result', { ok: false, error: 'STALE_LOAD_GENERATION' });
+  assert.match(env.session.getSnapshot().statusMessage, /已连接/);
+  room.message('snapshot', { protocolVersion: 1, revision: 4, notice: '' });
+  assert.match(env.session.getSnapshot().statusMessage, /已连接/);
+  room.closed(1006); await env.step();
+  assert.equal(env.session.getSnapshot().connectionState, 'connected');
+  assert.match(env.session.getSnapshot().statusMessage, /已连接/);
+  env.session.dispose();
+});

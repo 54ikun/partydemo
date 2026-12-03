@@ -3,6 +3,7 @@
   "maxHp": 30,
   "startKeys": 35,
   "chestKeyCost": 40,
+  "operationMs": 30000,
   "minDice": 2,
   "maxDice": 8,
   "defaultRounds": 5,

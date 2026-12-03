@@ -2,10 +2,10 @@ import { cleanName, normalizeLook, normalizeRules, type PartyLook, type PartyRul
 import { LANDING_RULES } from '../domain/board-rewards.mjs';
 import { BoardGraph } from './boardGraph';
 import { getMapNodeCount } from './boardMaps';
-import type { PlayerState } from './types';
+import type { PlayerState, ReaperClaim, DroppedKeyState } from './types';
 export interface PartySeat { slot:number; name:string; bot:boolean; ready:boolean; online:boolean; self:boolean; difficulty:number; look:PartyLook }
 export interface LobbyMatch { rules:PartyRules; seats:PartySeat[] }
-export interface MatchCheckpoint { match:LobbyMatch; round:number; players:PlayerState[]; order:number[]; chest:number; cache:number; games:number; completedTurns:number; bloodTideTurns:number; wormTurns:number; }
+export interface MatchCheckpoint { match:LobbyMatch; round:number; players:PlayerState[]; order:number[]; chest:number; cache:number; games:number; completedTurns:number; bloodTideTurns:number; wormTurns:number; reaperClaims?: Array<[number, ReaperClaim]>; droppedKeys?: DroppedKeyState[]; cacheRespawn?: number; }
 const SAVE_KEY = 'pummel-party-checkpoint-v2';
 const LEGACY_SAVE_KEY = 'pummel-party-checkpoint-v1';
 export function saveCheckpoint(snapshot:MatchCheckpoint): void {
@@ -24,6 +24,9 @@ export function readCheckpoint():MatchCheckpoint|null {
     const nodeCount = current === null ? 24 : getMapNodeCount(rules.map);
     if (!saved.players.every((p,i)=>p.id===i && validIndex(p.nodeId,nodeCount) && Number.isFinite(p.hp) && Number.isFinite(p.keys) && Number.isFinite(p.goblets) && p.telemetry && Array.isArray(p.items))) return null;
     if (![saved.round,saved.games,saved.completedTurns,saved.chest,saved.cache].every(Number.isInteger) || saved.round<1 || saved.round>50 || saved.games<0 || !validIndex(saved.chest,nodeCount) || saved.cache < -1 || saved.cache>=nodeCount) return null;
+    if (saved.reaperClaims !== undefined && (!Array.isArray(saved.reaperClaims) || !saved.reaperClaims.every(entry => Array.isArray(entry) && entry.length === 2 && validIndex(entry[0], nodeCount) && entry[1] && validIndex(entry[1].ownerId, seats.length) && ['hp', 'keys'].includes(entry[1].mode)))) return null;
+    if (saved.droppedKeys !== undefined && (!Array.isArray(saved.droppedKeys) || !saved.droppedKeys.every(d => d && validIndex(d.ownerId, seats.length) && validIndex(d.nodeId, nodeCount) && Number.isInteger(d.amount) && d.amount > 0))) return null;
+    if (saved.cacheRespawn !== undefined && (!Number.isInteger(saved.cacheRespawn) || saved.cacheRespawn < 0 || saved.cacheRespawn > 50)) return null;
     if (current === null) {
       const graph = new BoardGraph(rules.map);
       saved.players = saved.players.map((p, index) => ({ ...p, nodeId: graph.startNode.id, isSideSlot: index > 0 }));
