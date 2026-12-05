@@ -56,7 +56,10 @@ export function createGameApp(container: HTMLElement): GameApp {
   const onlineParty = new OnlinePartySystem();
   onlineParty.onToast = (text, tone) => controller.emitExternalToast(text, tone);
   onlineParty.onRoomStateSync = room => controller.applyOnlineRoom(room);
-  onlineParty.onConnectionLost = () => controller.clearInput();
+  onlineParty.onConnectionLost = () => {
+    controller.clearInput();
+    controller.resyncOnlineBoardPresentation(true);
+  };
   controller.commandSink = (type, payload) => onlineParty.sendLobby(type, payload);
   controller.onLeaveBoardTrial = () => { void onlineParty.leaveCurrentOrConflictRoom(); };
   const characterImages = new LobbyCharacterImages(renderer);
@@ -65,15 +68,17 @@ export function createGameApp(container: HTMLElement): GameApp {
   });
   const uiController = new UiController(ui, controller, onlineParty, characterImages, () => settingsPanel.show(), (muted) => applySettings({ ...settings, muted }), touch);
   let inactive = document.hidden;
+  let inactiveSince = inactive ? performance.now() : 0;
   let contextLost = false;
-  let needsResume = false;
-  const input = bindGameInput(canvas, controller, uiController, () => settingsPanel.open || inactive || contextLost || needsResume);
+  const input = bindGameInput(canvas, controller, uiController, () => settingsPanel.open || inactive || contextLost);
   const recovery = document.createElement('div');
   recovery.hidden = true;
   recovery.className = 'app-recovery';
   recovery.setAttribute('role', 'alert');
   const recoveryText = document.createElement('p');
   const recoveryButton = document.createElement('button');
+  recoveryButton.textContent = '重新加载游戏';
+  recoveryButton.onclick = () => location.reload();
   recovery.append(recoveryText, recoveryButton);
   container.append(recovery);
   function clearInput(): void {
@@ -81,33 +86,21 @@ export function createGameApp(container: HTMLElement): GameApp {
     uiController.releaseMinigameTouch();
     controller.clearInput();
   }
-  function showRecovery(): void {
-    recovery.hidden = !(contextLost || needsResume);
-    recoveryText.textContent = contextLost ? '图形上下文已丢失。请重新加载恢复；未保存进度可能丢失，联机需重新进入房间。' : '已返回游戏。单机从暂停处继续；联机服务器不会暂停，本页不补步。';
-    recoveryButton.textContent = contextLost ? '重新加载游戏' : '继续游戏';
-  }
-  recoveryButton.onclick = () => {
-    if (contextLost) { location.reload(); return; }
-    clearInput();
-    needsResume = false;
-    previousTime = performance.now();
-    nextFrameAt = 0;
-    sound.setInactive(false);
-    showRecovery();
-    resize();
-  };
   function suspend(): void {
+    if (!inactive) inactiveSince = performance.now();
     inactive = true;
-    needsResume = true;
     clearInput();
     sound.setInactive(true);
-    showRecovery();
   }
   function resume(): void {
-    inactive = document.hidden;
+    if (document.hidden || contextLost || !inactive) return;
+    inactive = false;
     previousTime = performance.now();
     nextFrameAt = 0;
-    showRecovery();
+    sampleStart = previousTime;
+    sampledFrames = 0;
+    sound.setInactive(false);
+    if (previousTime - inactiveSince > 1500) controller.resyncOnlineBoardPresentation();
     resize();
   }
   function visibility(): void { if (document.hidden) suspend(); else resume(); }
@@ -115,6 +108,8 @@ export function createGameApp(container: HTMLElement): GameApp {
     event.preventDefault();
     contextLost = true;
     suspend();
+    recoveryText.textContent = '图形上下文已丢失。请重新加载恢复；未保存进度可能丢失，联机需重新进入房间。';
+    recovery.hidden = false;
   }
   function restored(): void {
     recoveryText.textContent = '图形上下文已恢复。为避免残缺资源，请重新加载游戏。';
@@ -167,7 +162,7 @@ export function createGameApp(container: HTMLElement): GameApp {
     const multiplayer = onlineParty.getSnapshot();
     return {
       engine: 'js3d', ready, frameCount,
-      lifecycle: { inactive, contextLost, needsResume },
+      lifecycle: { inactive, contextLost },
       graphics: {
         ...settings, fps, pixelRatio: renderer.getPixelRatio(), realtimeShadows: renderer.shadowMap.enabled,
         triangles: renderer.info.render.triangles, drawCalls: renderer.info.render.calls,
@@ -195,13 +190,13 @@ export function createGameApp(container: HTMLElement): GameApp {
   globals.__GAME_PROBE__ = probe;
 
   function drawFrame(showWorld: boolean): void {
-    if (disposed || contextLost || inactive || needsResume) return;
+    if (disposed || contextLost || inactive) return;
     world.draw(showWorld, elapsedTime, controller.isBloodTideActive(), controller.isOverviewCameraActive());
     frameCount += 1;
   }
 
   function frame(now: number): void {
-    if (disposed || inactive || contextLost || needsResume) { previousTime = now; return; }
+    if (disposed || inactive || contextLost) { previousTime = now; return; }
     if (settings.frameLimit > 0) {
       const interval = 1000 / settings.frameLimit;
       if (now + 0.75 < nextFrameAt) return;

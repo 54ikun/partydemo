@@ -53,15 +53,12 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   const paused = await capture();
   assert.equal(paused.lifecycle.inactive, true);
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('pageshow'));
-    window.__stageFrames = window.__GAME_PROBE__.snapshot().frameCount;
-    for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
-  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal((await capture()).frameCount, paused.frameCount);
-  assert.equal((await capture()).lifecycle.needsResume, true);
-  await page.getByRole('button', { name: '继续游戏', exact: true }).tap();
-  await page.waitForFunction(() => !window.__GAME_PROBE__.snapshot().lifecycle.needsResume);
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await page.waitForFunction(count => window.__GAME_PROBE__.snapshot().frameCount > count, paused.frameCount);
+  assert.equal((await capture()).lifecycle.inactive, false);
+  assert.equal(await page.locator('.app-recovery').isVisible(), false);
   await page.locator('#game > canvas').evaluate(canvas => canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
   await page.getByRole('button', { name: '重新加载游戏' }).waitFor();
   assert.equal((await capture()).lifecycle.contextLost, true);

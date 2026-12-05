@@ -85,6 +85,9 @@ const LOAD_STAGES = [
 const BOARD_WALK_SPEED = 2.55;
 const BOARD_WALK_ACCELERATION = 11 * (BOARD_WALK_SPEED / 4.5) ** 2;
 const BOARD_WALK_TURN_SPEED = THREE.MathUtils.degToRad(720);
+const ONLINE_WALK_SECONDS = 0.25;
+const ONLINE_CANNON_SECONDS = 0.52;
+const ONLINE_MAX_QUEUED_EDGES = 8;
 // GameBoardController queues a one-second wait after HitDice before moving.
 
 export class BoardController {
@@ -93,6 +96,10 @@ export class BoardController {
   private lobbyMatch: LobbyMatch | null = null;
   private checkpoint: MatchCheckpoint | null = null;
   private authoritativeBoard: BoardTrialState | null = null;
+  private projectedOnlineBoard: BoardTrialState | null = null;
+  private onlineDiceRoll: { value: number; elapsed: number; revealed: boolean } | null = null;
+  private readonly onlineWalkQueue: BoardEdge[] = [];
+  private onlineTravel: { motion: ReturnType<BoardController['makeBoardMotion']>; elapsed: number; cannon: boolean } | null = null;
   private onlineFinal: import('../multiplayer/standaloneSession').MatchFinal | null = null;
   private onlineEffectKey = '';
   private localSession: GameSession | null = null;
@@ -323,7 +330,10 @@ export class BoardController {
       this.launchLocalLobby({ rules: {...room.rules, mode: 'board', map: board.map as BoardMapId}, seats });
     } else if (this.boardPrepared && this.phase !== 'loading') {
       if (this.onlineFinal) {
-        if (this.phase !== 'podium') this.enterAwardsPhase();
+        if (this.phase !== 'podium') {
+          this.resetOnlineBoardAnimation();
+          this.enterAwardsPhase();
+        }
         else this.notify();
         return;
       }
@@ -343,6 +353,7 @@ export class BoardController {
     const mini = this.onlineMinigame;
     if (!mini) return;
     if (this.onlineMinigameGeneration !== mini.generation) {
+      this.resetOnlineBoardAnimation();
       this.onlineMinigameGeneration = mini.generation;
       const generation = mini.generation;
       this.minigameStandings = [];
@@ -407,11 +418,11 @@ export class BoardController {
     this.routeChoices = board.phase === 'branch_choice' && board.turnSessionId === this.selfSessionId
       ? board.branchOptions.map(option => ({ label: `${option.moveType === 'cannon' ? '炮台' : '路线'} → ${option.to}${option.keyCost ? ` · ${option.keyCost} 钥匙` : ''}`, position: this.nodePosition(option.to), paid: option.keyCost > 0, edge: null })) : [];
     this.activeTask = null;
-    this.diceRoll = null;
     this.activePrompt = null;
-    this.boardLocomotion = 'idle';
     this.rebuildStandingPositions();
-    this.syncAllPlayerPositionsImmediate();
+    this.queueOnlineBoardAnimation(board);
+    const animating = this.onlineDiceRoll || this.onlineTravel || this.onlineWalkQueue.length;
+    this.syncAllPlayerPositionsImmediate(animating ? this.getActivePlayer().id : undefined);
     this.visuals.updatePathGuide(board.trace);
     const item = board.lastItem;
     const effectKey = item ? `${this.trialRoomId}:${item.playerId}:${item.serial}` : '';
@@ -427,6 +438,96 @@ export class BoardController {
       else this.effects.spawnRingBurst(pos, item.item === 'health_kit' ? 0x48d597 : 0x8e62c4);
     }
     this.notify();
+  }
+
+  private resetOnlineBoardAnimation(): void {
+    this.projectedOnlineBoard = null;
+    this.onlineDiceRoll = null;
+    this.onlineWalkQueue.length = 0;
+    this.onlineTravel = null;
+    this.boardLocomotion = 'idle';
+    this.boardDice?.clear();
+  }
+
+  public resyncOnlineBoardPresentation(reconnecting = false): void {
+    if (!this.authoritativeBoard || this.phase !== 'board_turn') return;
+    this.resetOnlineBoardAnimation();
+    if (!reconnecting) this.projectedOnlineBoard = this.authoritativeBoard;
+    this.syncAllPlayerPositionsImmediate();
+  }
+
+  private queueOnlineBoardAnimation(board: BoardTrialState): void {
+    const previous = this.projectedOnlineBoard;
+    const actor = board.turnSessionId;
+    const from = previous?.players[actor]?.nodeId;
+    const to = board.players[actor]?.nodeId;
+    const sameTrace = !!previous && previous.map === board.map && previous.turnSessionId === actor && previous.completedTurns === board.completedTurns
+      && previous.revision <= board.revision && previous.trace.at(-1) === from && board.trace.at(-1) === to
+      && previous.trace.every((node, index) => board.trace[index] === node);
+    const appended = sameTrace ? board.trace.slice(previous.trace.length) : [];
+    const edges = appended.map((node, i) => this.graph.getNode(i === 0 ? from! : appended[i - 1]).edges.find(edge => edge.to === node));
+    if (!sameTrace || edges.some(edge => !edge) || edges.length + this.onlineWalkQueue.length > ONLINE_MAX_QUEUED_EDGES) {
+      // Initial sync, a different turn or a discontinuous position (e.g. respawn).
+      this.resetOnlineBoardAnimation();
+    } else {
+      if (previous.phase === 'await_roll' && !previous.diceValue && board.diceValue > 0)
+        this.onlineDiceRoll = { value: board.diceValue, elapsed: 0, revealed: false };
+      this.onlineWalkQueue.push(...edges as BoardEdge[]);
+    }
+    this.projectedOnlineBoard = board;
+  }
+
+  private updateOnlineBoardAnimation(dt: number): void {
+    const active = this.getActivePlayer();
+    const rig = this.rigs.get(active.id);
+    const roll = this.onlineDiceRoll;
+    const exitTime = Math.max(0.68, rig?.diceJumpExitTime ?? 0);
+    if (roll) {
+      if (!roll.elapsed) sound.boardDiceJump();
+      roll.elapsed += dt;
+    }
+
+    this.boardLocomotion = 'idle';
+    if (!roll && rig) {
+      if (!this.onlineTravel) {
+        const edge = this.onlineWalkQueue.shift();
+        if (edge) {
+          const cannon = edge.moveType === 'cannon';
+          const occupied = this.otherStandingPositions(active);
+          const destination = edge.to === active.nodeId ? this.getSlotWorldPos(active) : findBoardSlot(this.nodePosition(edge.to), occupied);
+          const points = cannon ? [rig.root.position.clone(), destination] : planBoardWalk(rig.root.position.clone(), destination, occupied);
+          this.onlineTravel = { motion: this.makeBoardMotion(rig.root, points), elapsed: 0, cannon };
+          if (cannon) sound.cannonFire();
+        }
+      }
+      const travel = this.onlineTravel;
+      if (travel) {
+        travel.elapsed += dt;
+        const duration = travel.cannon ? ONLINE_CANNON_SECONDS : ONLINE_WALK_SECONDS;
+        const progress = Math.min(1, travel.elapsed / duration);
+        this.boardLocomotion = travel.cannon ? 'jump' : 'walk';
+        travel.motion.sample(progress, travel.cannon ? Math.sin(progress * Math.PI) * 7 : 0, dt);
+        if (progress >= 1) {
+          this.onlineTravel = null;
+          if (!this.onlineWalkQueue.length) rig.root.position.copy(this.getSlotWorldPos(active));
+        }
+      }
+    }
+
+    const showDice = roll ? !roll.revealed : this.turnStep === 'action_choice';
+    this.boardDice?.update(dt, this.camera, showDice ? rig?.root.position : undefined);
+    for (const player of this.players) {
+      const moving = player.id === active.id ? this.boardLocomotion : 'idle';
+      const motion: CharacterMotion = moving === 'jump' ? 'fall' : roll && player.id === active.id && roll.elapsed < exitTime ? 'diceJump' : moving;
+      const cue = this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, motion, 0, 1);
+      if (player.id === active.id && roll && !roll.revealed && (cue === 'diceImpact' || roll.elapsed >= exitTime)) {
+        roll.revealed = true;
+        this.boardDice?.reveal(roll.value, this.camera);
+        sound.boardDicePop();
+        this.emitToast(`${player.name} 掷出了 ${roll.value} 点！`, 'info');
+      }
+    }
+    if (roll && roll.elapsed >= exitTime + DICE_JUMP_BLEND.exit) this.onlineDiceRoll = null;
   }
   private readonly aiDifficulty = new Map<number, number>();
   private boardVisuals: BoardVisualHandles | null = null;
@@ -783,7 +884,7 @@ export class BoardController {
     sound.click();
     this.activeTask = null;
     this.diceRoll = null;
-    this.boardDice?.clear();
+    this.resetOnlineBoardAnimation();
     this.activePrompt = null;
     this.routeChoices = [];
     this.boardLocomotion = 'idle';
@@ -942,7 +1043,7 @@ export class BoardController {
     return this.players.map((player) => ({
       id: player.id,
       position: this.rigs.get(player.id)?.root.position.toArray(),
-      locomotion: player.id === activeId ? this.boardLocomotion : 'idle',
+      locomotion: player.id === activeId ? this.onlineDiceRoll ? 'diceJump' : this.boardLocomotion : 'idle',
     }));
   }
 
@@ -1234,12 +1335,12 @@ export class BoardController {
     }
   }
 
-  private syncAllPlayerPositionsImmediate(): void {
+  private syncAllPlayerPositionsImmediate(keepPositionId?: number): void {
     for (const p of this.players) {
       const rig = this.rigs.get(p.id);
       if (!rig) continue;
       const pos = this.getSlotWorldPos(p);
-      rig.root.position.copy(pos);
+      if (p.id !== keepPositionId) rig.root.position.copy(pos);
       rig.setCactusVisible(p.hasCactus);
       rig.setNukeState(p.nukeTurns > 0);
       rig.setHighlight(this.phase === 'board_turn' && this.getActivePlayer().id === p.id);
@@ -2051,11 +2152,11 @@ export class BoardController {
       }
     }
 
-    // 权威实验只更新表现，不运行本地回合、AI、超时或骰子状态机。
+    // 联机帧只播放权威快照，不在客户端执行棋盘规则。
     if (this.authoritativeBoard) {
       if (this.onlineMinigame) this.minigame.update(clampedDt, this.totalTime);
       this.visuals.updateVisuals(this.totalTime, this.bloodTideTurns > 0);
-      for (const player of this.players) this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, 'idle', 0, 1);
+      if (this.phase === 'board_turn') this.updateOnlineBoardAnimation(clampedDt);
       this.updateCamera(clampedDt);
       return;
     }
