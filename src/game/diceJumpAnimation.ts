@@ -96,7 +96,7 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
   return clip;
 }
 
-// Both hands reach the dice; their accents and return paths are slightly different.
+// The right hand reaches for the dice; the left stays low to balance the jump.
 function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array): void {
   const pitchAxis = new Vector3(1, 0, 0);
   const delta = new Quaternion();
@@ -109,6 +109,7 @@ function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array):
       const track = clip.tracks.find(t => t.name === `${bone?.name}.quaternion`);
       if (!bone?.parent || !track) continue;
       const rest = bone.quaternion.clone();
+      const amplitude = leading ? 1 : joint === 'ForeArm' ? .55 : .30;
       // Express one anatomical axis in each joint's own parent coordinates.
       const axis = pitchAxis.clone().applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
       track.times = times;
@@ -116,7 +117,6 @@ function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array):
       for (const [i, t] of times.entries()) {
         // Overlap the arcs so the wrists keep travelling as the upper arms reverse.
         // Ease the offset in after standing and out before blending to idle.
-        // At the top the hands arrive about three 60 Hz frames apart.
         const beat = t + (leading ? .026 : -.026) * smooth(t, 0, .18) * (1 - smooth(t, .94, 1.10));
         const back = swing(beat, 0, .26, .47);
         const reach = swing(beat, .24, .575, leading ? .89 : .95);
@@ -126,7 +126,7 @@ function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array):
           : joint === 'ForeArm' ? -29 * swing(beat, .30, .43, .58) - 12 * swing(beat, .45, .61, .80)
             - (leading ? 14 : 24) * swing(beat, .68, .84, 1.04)
           : 10 * swing(beat, .28, .42, .58) - 8 * swing(beat, .48, .62, .79) + 6 * catchLanding;
-        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees)).multiply(rest).toArray(track.values, i * 4);
+        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees * amplitude)).multiply(rest).toArray(track.values, i * 4);
       }
     }
   }
