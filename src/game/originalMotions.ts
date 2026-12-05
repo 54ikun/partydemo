@@ -1,7 +1,7 @@
 import { AnimationClip, QuaternionKeyframeTrack, VectorKeyframeTrack } from 'three';
 
-type MotionName = 'diceJump' | 'run' | 'minigameJump' | 'fall' | 'victory' | 'hold' | 'fire';
-export type CharacterMotion = 'idle' | 'walk' | 'diceJump' | 'run' | 'jump' | 'fall' | 'victory';
+type MotionName = 'run' | 'victory' | 'hold' | 'fire';
+export type CharacterMotion = 'idle' | 'walk' | 'diceJump' | 'run' | 'jump' | 'fall' | 'land' | 'victory';
 
 interface MotionData {
   name: string;
@@ -12,14 +12,10 @@ interface MotionData {
 }
 
 interface MotionLibrary {
-  actions: Record<Exclude<CharacterMotion, 'idle' | 'walk'>, AnimationClip>;
+  actions: Record<'run' | 'victory', AnimationClip>;
   preview: AnimationClip[];
-  diceImpact: number;
 }
 
-const DICE_JUMP_RATE = 1.1;
-// BoardAC: Any State -> Jump and Jump -> Idle0 / Movement.
-export const DICE_JUMP_BLEND = { enter: .25, exit: .2, idleExitPhase: .8 };
 let cached: Promise<MotionLibrary> | undefined;
 
 export function loadOriginalMotions(): Promise<MotionLibrary> {
@@ -50,17 +46,11 @@ async function readMotions(): Promise<MotionLibrary> {
   }
 
   const actions: MotionLibrary['actions'] = {
-    diceJump: makeClip('diceJump', DICE_JUMP_RATE),
     run: makeClip('run', 1.3),
-    jump: makeClip('minigameJump', 1.25),
-    fall: makeClip('fall'),
     victory: makeClip('victory'),
   };
-  const diceImpact = data.diceJump.events.find(([name]) => name === 'PlayerJumpPeek');
-  if (!diceImpact) throw new Error('DiceJump is missing PlayerJumpPeek');
   return {
     actions,
-    preview: [actions.diceJump, actions.run, actions.jump, makeClip('hold'), makeClip('fire', 1.5)],
-    diceImpact: diceImpact[1] / DICE_JUMP_RATE,
+    preview: [makeClip('hold'), makeClip('fire', 1.5)],
   };
 }

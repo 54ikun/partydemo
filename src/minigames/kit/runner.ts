@@ -1,4 +1,5 @@
 import type { CharacterMotion, CharacterRig, MinigameContext, MinigamePlayer } from '../sdk';
+import { LAND_TIME } from '../../game/diceJumpAnimation';
 
 /** 平地跑跳类小游戏共用的角色状态，坐标为场地本地坐标。 */
 export interface Runner {
@@ -15,6 +16,8 @@ export interface Runner {
   jumpsUsed: number;
   jumpSerial: number;
   presentedJump: number;
+  wasAirborne: boolean;
+  landUntil: number;
   aiTargetX: number;
   aiTargetZ: number;
   aiTimer: number;
@@ -30,7 +33,7 @@ export function spawnRunners(ctx: MinigameContext, radius = 3.05): Runner[] {
     rig.root.position.set(x, 0, z);
     return {
       player, rig, x, y: 0, z, vx: 0, vy: 0, vz: 0,
-      alive: true, grounded: true, jumpsUsed: 0, jumpSerial: 0, presentedJump: 0, aiTargetX: x, aiTargetZ: z, aiTimer: 0.25 + player.slot * 0.12,
+      alive: true, grounded: true, jumpsUsed: 0, jumpSerial: 0, presentedJump: 0, wasAirborne: false, landUntil: 0, aiTargetX: x, aiTargetZ: z, aiTimer: 0.25 + player.slot * 0.12,
     };
   });
 }
@@ -47,7 +50,9 @@ export function syncRunnerRig(r: Runner, mx: number, mz: number, time: number, m
   if (Math.hypot(mx, mz) > 0.2) r.rig.root.rotation.y = Math.atan2(mx, mz);
   r.rig.root.position.set(r.x, r.y, r.z);
   if (previous && previous.distanceTo(r.rig.root.position) < 3) r.rig.root.position.lerp(previous, 1 - smoothing);
-  r.rig.updateMotion(time + r.player.id, motion, 0, 1, r.jumpSerial !== r.presentedJump, fallBlend);
+  if (r.wasAirborne && r.grounded) r.landUntil = time + LAND_TIME;
+  r.wasAirborne = !r.grounded;
+  r.rig.updateMotion(time + r.player.id, r.alive && r.grounded && time < r.landUntil ? 'land' : motion, 0, 1, r.jumpSerial !== r.presentedJump, fallBlend);
   r.presentedJump = r.jumpSerial;
 }
 

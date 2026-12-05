@@ -5,7 +5,8 @@ import rawAssets from '../../configs/assets.json';
 import runtimeMeta from '../../game-runtime.json';
 import { resolveAssetUrl } from '../../vendor/lightgame/tools/assets.mjs';
 import { loadModel } from '../infrastructure/assets/loadModel';
-import { DICE_JUMP_BLEND, loadOriginalMotions, type CharacterMotion } from './originalMotions';
+import { loadOriginalMotions, type CharacterMotion } from './originalMotions';
+import { buildCharacterJumps, DICE_IMPACT, DICE_JUMP_BLEND } from './diceJumpAnimation';
 import { synthesizeHumanoidIdleAndWalk } from './skeletonAnimations';
 import { sound } from './sound';
 import type { OriginalCharacterId } from '../../ds/lobby-rules.mjs';
@@ -76,6 +77,7 @@ const cdnBaseUrl =
 
 let activeRenderer: THREE.WebGLRenderer | null = null;
 const gltfPromiseCache = new Map<string, Promise<GLTF>>();
+const jumpClipCache = new WeakMap<THREE.Object3D, ReturnType<typeof buildCharacterJumps>>();
 let characterColorTintEnabled = true;
 
 export function bindAssetRenderer(renderer: THREE.WebGLRenderer): void {
@@ -227,13 +229,19 @@ async function prepareCharacter(model: OriginalCharacterId) {
     throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型缺少可用的角色骨骼`);
   }
   const { idle, walk } = synthesizeHumanoidIdleAndWalk(cloned, .61);
+  let jumps = jumpClipCache.get(source.scene);
+  if (!jumps) {
+    jumps = buildCharacterJumps(cloned, idle);
+    jumpClipCache.set(source.scene, jumps);
+  }
   normalizeModelToHeight(cloned, CHARACTER_HEIGHT);
   return {
     ...prepared,
     motions: {
       ...motions,
-      actions: { idle, walk, ...motions.actions },
-      preview: [idle, walk, ...motions.preview],
+      actions: { idle, walk, ...motions.actions, ...jumps },
+      preview: [idle, walk, jumps.diceJump, motions.actions.run, jumps.jump, ...motions.preview, jumps.fall, jumps.land],
+      diceImpact: DICE_IMPACT,
       footsteps: [walk.duration / 8, walk.duration * 5 / 8],
     },
   };
@@ -326,7 +334,7 @@ export function attachCharacterGlb(
     const actions = Object.fromEntries(
       Object.entries(motions.actions).map(([state, clip]) => [state, mixer.clipAction(clip)]),
     ) as Record<CharacterMotion, THREE.AnimationAction>;
-    for (const action of [actions.diceJump, actions.jump]) {
+    for (const action of [actions.diceJump, actions.jump, actions.land, actions.fall]) {
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
     }
@@ -359,7 +367,7 @@ export function attachCharacterGlb(
           previous.setEffectiveWeight(1);
           action.reset().setEffectiveWeight(0).play();
         } else {
-          const duration = state === 'jump' ? .10 : currentState === 'jump' ? (state === 'fall' ? fallBlend : .20)
+          const duration = state === 'land' ? .035 : currentState === 'land' ? .08 : state === 'jump' ? .075 : currentState === 'jump' ? (state === 'fall' ? fallBlend : .20)
             : currentState === 'fall' ? .10 : state === 'walk' || stoppingWalk ? .16 : .14;
           action.reset().setEffectiveWeight(1).crossFadeFrom(previous, duration, false).play();
         }

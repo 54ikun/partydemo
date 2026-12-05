@@ -35,7 +35,8 @@ import {
 } from './config';
 import type { MinigameHost } from '../minigames/host';
 import { listMinigames, preloadMinigames } from '../minigames/registry';
-import { DICE_JUMP_BLEND, type CharacterMotion } from './originalMotions';
+import type { CharacterMotion } from './originalMotions';
+import { DICE_JUMP_BLEND } from './diceJumpAnimation';
 import { sound } from './sound';
 import type {
   ActivePrompt,

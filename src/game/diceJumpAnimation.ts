@@ -1,179 +1,81 @@
-import { AnimationClip, AnimationMixer, LoopOnce, MathUtils, Object3D, Quaternion, Vector3 } from 'three';
+import { AnimationClip, AnimationMixer, MathUtils, Object3D, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from 'three';
 
-const smooth = MathUtils.smoothstep;
+export const DICE_IMPACT = .50;
+export const DICE_JUMP_BLEND = { enter: .09, exit: .14, idleExitPhase: .93 };
+export const LAND_TIME = .19;
+const pulse = (t: number, start: number, peak: number, end: number) =>
+  MathUtils.smoothstep(t, start, peak) * (1 - MathUtils.smoothstep(t, peak, end));
 
-/** Bake the planted crouch and landing on the shared character skeleton. */
-export function refineDiceJump(root: Object3D, idle: AnimationClip, source: AnimationClip): AnimationClip {
-  const clip = source.clone();
-  const time = clip.tracks.find(track => track.name === 'mixamorigHips.position')?.times;
-  if (!time || time.length < 2) return source;
+/** Author poses from THIS model's standing pose and limb lengths. All angles are deltas
+ * around character-space axes; no imported jump keys, root motion or events are read. */
+export function buildCharacterJumps(root: Object3D, idle: AnimationClip) {
   const mixer = new AnimationMixer(root);
-  const idleAction = mixer.clipAction(idle).play();
+  mixer.clipAction(idle).play();
   mixer.update(0);
   root.updateMatrixWorld(true);
-
-  // Capture the balanced standing pose before sampling the original lower body.
-  bakeJumpArms(root, clip, time);
-  // Keep the trunk facing the dice rather than twisting into the old one-handed hit.
-  for (const [joint, lean] of [['Hips', 4], ['Spine', 5], ['Spine1', 3], ['Spine2', 2], ['Neck', -4], ['Head', -3]] as const) {
-    const bone = root.getObjectByName(`mixamorig${joint}`);
-    const track = clip.tracks.find(t => t.name === `mixamorig${joint}.quaternion`);
-    if (!bone?.parent || !track) continue;
-    const axis = new Vector3(1, 0, 0).applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
-    const pitch = new Quaternion();
-    track.times = time;
-    track.values = new Float32Array(time.length * 4);
-    for (const [i, t] of time.entries()) {
-      const crouch = smooth(t, 0, .28) * (1 - smooth(t, .28, .51));
-      const landing = smooth(t, .7, .84) * (1 - smooth(t, .84, 1.04));
-      pitch.setFromAxisAngle(axis, MathUtils.degToRad(lean * (crouch + landing))).multiply(bone.quaternion).toArray(track.values, i * 4);
-    }
-  }
-
-  const legs = ['Left', 'Right'].flatMap(side => {
-    const [thigh, calf, foot, toe] = ['UpLeg', 'Leg', 'Foot', 'ToeBase'].map(name => root.getObjectByName(`mixamorig${side}${name}`));
-    if (!thigh?.parent || !calf || !foot || !toe) return [];
-    const bones = [thigh, calf, foot, toe];
-    const tracks = clip.tracks.filter(track => bones.some(bone => track.name === `${bone.name}.quaternion`));
-    if (tracks.length !== bones.length) return [];
-    const ankle = foot.getWorldPosition(new Vector3());
-    const forward = toe.getWorldPosition(new Vector3()).sub(ankle);
-    forward.y = 0;
-    return [{
-      thigh, calf, foot, toe, bones,
-      tracks: bones.map(bone => tracks.find(track => track.name === `${bone.name}.quaternion`)!),
-      local: bones.map(bone => bone.quaternion.clone()),
-      ankle, forward: forward.normalize(),
-      footRotation: foot.getWorldQuaternion(new Quaternion()),
-      toeRotation: toe.getWorldQuaternion(new Quaternion()),
-    }];
+  const tracks = ['Hips','Spine','Spine1','Neck','Head', ...['Left','Right'].flatMap(s =>
+    ['Shoulder','Arm','ForeArm','Hand','UpLeg','Leg','Foot'].map(j => s+j))].map(name => {
+    const bone = root.getObjectByName('mixamorig'+name);
+    if (!bone?.parent) throw new Error('角色跳跃缺少骨骼：'+name);
+    return { name, bone, rest: bone.quaternion.clone(), inv: bone.parent.getWorldQuaternion(new Quaternion()).invert() };
   });
-  idleAction.stop();
-  if (legs.length !== 2) return source;
-
-  const action = mixer.clipAction(clip).setLoop(LoopOnce, 1);
-  action.clampWhenFinished = true;
-  action.play();
-
-  const rotations = legs.map(() => Array.from({ length: 4 }, () => new Float32Array(time.length * 4)));
-  for (const [frame, t] of time.entries()) {
-    mixer.setTime(t);
-    root.updateMatrixWorld(true);
-    // Keep the original pose at the dice contact and blend into it from each plant.
-    const airborne = smooth(t, .385, .545) * (1 - smooth(t, .685, .825));
-    // A small bend at takeoff and touchdown avoids snapping into full extension.
-    const takeoff = smooth(t, .34, .415) * (1 - smooth(t, .415, .48));
-    const landing = smooth(t, .77, .825) * (1 - smooth(t, .825, .88));
-    const extensionMargin = MathUtils.lerp(.006, .001, airborne) + .022 * Math.max(takeoff, landing);
-    for (const [index, leg] of legs.entries()) {
-      const { thigh, calf, foot, toe, bones } = leg;
-      const original = bones.map(bone => bone.quaternion.clone());
-      if (airborne < 1) {
-        const ankle = leg.ankle.clone().lerp(foot.getWorldPosition(new Vector3()), airborne);
-        const footRotation = leg.footRotation.clone().slerp(foot.getWorldQuaternion(new Quaternion()), airborne);
-        const toeRotation = leg.toeRotation.clone().slerp(toe.getWorldQuaternion(new Quaternion()), airborne);
-        bones.forEach((bone, i) => bone.quaternion.slerp(leg.local[i], 1 - airborne));
-        plantLeg(thigh, calf, foot, ankle, leg.forward, extensionMargin);
-        foot.quaternion.copy(calf.getWorldQuaternion(new Quaternion()).invert().multiply(footRotation));
-        toe.quaternion.copy(foot.getWorldQuaternion(new Quaternion()).invert().multiply(toeRotation));
-        const release = smooth(airborne, .65, 1);
-        bones.forEach((bone, i) => bone.quaternion.slerp(original[i], release));
-      }
-      bones.forEach((bone, i) => bone.quaternion.toArray(rotations[index][i], frame * 4));
-      // Mixer bindings can skip writes when a track repeats its previous value.
-      bones.forEach((bone, i) => bone.quaternion.copy(original[i]));
-    }
-  }
-  mixer.stopAllAction();
-  mixer.uncacheRoot(root);
-
-  for (const [index, leg] of legs.entries()) {
-    leg.tracks.forEach((track, i) => {
-      track.times = time;
-      track.values = rotations[index][i];
-    });
-  }
-  return clip;
-}
-
-// The right hand reaches for the dice; the left stays low to balance the jump.
-function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array): void {
-  const pitchAxis = new Vector3(1, 0, 0);
-  const delta = new Quaternion();
-  const swing = (t: number, start: number, peak: number, end: number) =>
-    smooth(t, start, peak) * (1 - smooth(t, peak, end));
-  for (const side of ['Left', 'Right']) {
-    const leading = side === 'Right';
-    for (const joint of ['Shoulder', 'Arm', 'ForeArm', 'Hand']) {
-      const bone = root.getObjectByName(`mixamorig${side}${joint}`);
-      const track = clip.tracks.find(t => t.name === `${bone?.name}.quaternion`);
-      if (!bone?.parent || !track) continue;
-      const rest = bone.quaternion.clone();
-      // Express one anatomical axis in each joint's own parent coordinates.
-      const parentInverse = bone.parent.getWorldQuaternion(new Quaternion()).invert();
-      const axis = pitchAxis.clone().applyQuaternion(parentInverse);
-      const outwardAxis = new Vector3(0, 0, 1).applyQuaternion(parentInverse);
-      const outward = new Quaternion();
-      track.times = times;
-      track.values = new Float32Array(times.length * 4);
-      for (const [i, t] of times.entries()) {
-        if (!leading) {
-          // Jump-and-reach: both arms help launch, then the free arm reverses
-          // while the other hand is still reaching (Harman et al., 1990).
-          const load = swing(t, 0, .245, .44);
-          const drive = swing(t, .235, .425, .65);
-          const sweep = swing(t, .425, .625, .84);
-          const cushion = swing(t, .69, .845, 1.06);
-          const pitch = joint === 'Arm' ? 22 * load - 37 * drive + 19 * sweep - 12 * cushion
-            : joint === 'ForeArm' ? -32 * swing(t, .265, .455, .655) - 17 * swing(t, .72, .87, 1.07)
-            : joint === 'Shoulder' ? 4 * load - 6 * drive + 3 * sweep
-            : 7 * swing(t, .255, .40, .52) - 8 * swing(t, .47, .62, .79) + 4 * cushion;
-          const open = joint === 'Arm' ? 12 * sweep + 7 * cushion : 0;
-          delta.setFromAxisAngle(axis, MathUtils.degToRad(pitch))
-            .premultiply(outward.setFromAxisAngle(outwardAxis, MathUtils.degToRad(open)))
-            .multiply(rest).toArray(track.values, i * 4);
-          continue;
+  const pelvis = tracks[0].bone, home = pelvis.position.clone(), parent = pelvis.parent!;
+  const worldUp = parent.worldToLocal(pelvis.getWorldPosition(new Vector3()).add(new Vector3(0,1,0))).sub(home);
+  const soles = ['LeftFoot','LeftToeBase','RightFoot','RightToeBase'].map(n => root.getObjectByName('mixamorig'+n)!);
+  const footY = () => Math.min(...soles.map(b => b.getWorldPosition(new Vector3()).y));
+  const atRest = footY(), legLength = pelvis.getWorldPosition(new Vector3()).y - atRest;
+  function bake(kind: 'diceJump'|'jump'|'fall'|'land', duration: number) {
+    const count = Math.ceil(duration*60), times = Array.from({length:count+1},(_,i)=>i*duration/count);
+    const values = tracks.map(()=>[] as number[]), positions: number[] = [];
+    for (const t of times) {
+      const board = kind === 'diceJump', mini = kind === 'jump', land = kind === 'land';
+      const crouch = board ? pulse(t,0,.20,.32) : land ? pulse(t,-.09,.055,LAND_TIME) : 0;
+      const up = board ? pulse(t,.30,.52,.75) : mini ? MathUtils.smoothstep(t,0,.22)*(1-.65*MathUtils.smoothstep(t,.28,.50)) : 0;
+      const catchFloor = board ? pulse(t,.69,.79,.99) : 0;
+      const load = crouch+catchFloor;
+      const brace = kind === 'fall' ? 1 : 0;
+      for (const [i,{name,bone,rest,inv}] of tracks.entries()) {
+        const left = name.startsWith('Left'), joint = name.replace(/^(Left|Right)/,'');
+        const mirror = left ? 1 : -1;
+        let x = 0, z = 0;
+        switch (joint) {
+          case 'Hips': x=5*load-2*up; break;
+          case 'Spine': x=10*load-4*up+3*brace; break;
+          case 'Spine1': x=4*load-3*up; break;
+          case 'Neck': case 'Head': x=-4*load-3*up; break;
+          case 'UpLeg': x=-32*load-(mini&&left?40:23)*up-13*brace; break;
+          case 'Leg': x=66*load+(mini&&left?72:49)*up+26*brace; break;
+          case 'Foot': x=-32*load-10*up-11*brace; break;
+          case 'Shoulder': x=board&&!left ? -12*pulse(t,.21,.48,.72) : -3*up; break;
+          case 'Arm':
+            x=board ? (left ? 18*pulse(t,0,.20,.36)-37*pulse(t,.18,.37,.54)+15*pulse(t,.39,.55,.73)
+              : 24*pulse(t,0,.21,.36)-121*pulse(t,.20,DICE_IMPACT,.77)) + 8*catchFloor
+              : -((left?38:47)*up)-15*brace+9*load;
+            z=mirror*(board&&left?11*pulse(t,.36,.57,.83):8*brace); break;
+          case 'ForeArm':
+            x=board ? (left ? -27*pulse(t,.21,.40,.62) : -24*pulse(t,.23,.38,.56)-10*up)-14*catchFloor
+              : -(left?34:28)*up-16*brace-13*load; break;
+          case 'Hand': x=board ? 7*pulse(t,.21,.34,.50)-6*pulse(t,.43,.56,.74) : -5*up; break;
         }
-        // Overlap the arcs so the wrists keep travelling as the upper arms reverse.
-        // Ease the offset in after standing and out before blending to idle.
-        const beat = t + .026 * smooth(t, 0, .18) * (1 - smooth(t, .94, 1.10));
-        const back = swing(beat, 0, .26, .47);
-        const reach = swing(beat, .24, .575, .89);
-        const catchLanding = swing(beat, .73, .89, 1.09);
-        const degrees = joint === 'Shoulder' ? 4 * back - 16 * swing(beat, .22, .55, .89)
-          : joint === 'Arm' ? 28 * back - 112 * reach + 12 * catchLanding
-          : joint === 'ForeArm' ? -29 * swing(beat, .30, .43, .58) - 12 * swing(beat, .45, .61, .80)
-            - 14 * swing(beat, .68, .84, 1.04)
-          : 10 * swing(beat, .28, .42, .58) - 8 * swing(beat, .48, .62, .79) + 6 * catchLanding;
-        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees)).multiply(rest).toArray(track.values, i * 4);
+        const rot = new Quaternion().setFromAxisAngle(new Vector3(1,0,0),MathUtils.degToRad(x));
+        rot.premultiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),MathUtils.degToRad(z)));
+        bone.quaternion.copy(inv).multiply(rot).multiply(inv.clone().invert()).multiply(rest);
+        values[i].push(...bone.quaternion.toArray());
       }
+      pelvis.position.copy(home);
+      // On ground the feet determine pelvis height. In the arena the simulation
+      // owns airborne height; bent knees must lift the feet without lifting the root twice.
+      const flight = board ? MathUtils.clamp((t-.29)/.42,0,1) : 0;
+      if (board || land) pelvis.position.addScaledVector(worldUp, atRest-footY()+legLength*.98*4*flight*(1-flight));
+      positions.push(...pelvis.position.toArray());
     }
+    pelvis.position.copy(home); tracks.forEach(({bone,rest})=>bone.quaternion.copy(rest));
+    return new AnimationClip(kind, duration, [
+      ...tracks.map(({bone},i)=>new QuaternionKeyframeTrack(bone.name+'.quaternion',times,values[i])),
+      new VectorKeyframeTrack(pelvis.name+'.position',times,positions),
+    ]);
   }
-}
-
-function plantLeg(thigh: Object3D, calf: Object3D, foot: Object3D, ankle: Vector3, forward: Vector3, extensionMargin: number): void {
-  const hip = thigh.getWorldPosition(new Vector3());
-  const knee = calf.getWorldPosition(new Vector3());
-  const upperLength = hip.distanceTo(knee);
-  const lowerLength = knee.distanceTo(foot.getWorldPosition(new Vector3()));
-  const axis = ankle.clone().sub(hip).normalize();
-  const minReach = Math.abs(upperLength - lowerLength) + .001;
-  const maxReach = upperLength + lowerLength - extensionMargin;
-  const reach = MathUtils.clamp(hip.distanceTo(ankle), minReach, maxReach);
-
-  // Use the standing foot direction as the knee pole, even near full extension.
-  const upper = knee.sub(hip);
-  const bend = forward.clone().addScaledVector(axis, -forward.dot(axis)).normalize();
-  const along = (upperLength ** 2 - lowerLength ** 2 + reach ** 2) / (2 * reach);
-  const out = Math.sqrt(Math.max(0, upperLength ** 2 - along ** 2));
-  const nextKnee = hip.clone().addScaledVector(axis, along).addScaledVector(bend, out);
-  const nextAnkle = hip.clone().addScaledVector(axis, reach);
-  pointBone(thigh, upper, nextKnee.clone().sub(hip));
-  pointBone(calf, foot.getWorldPosition(new Vector3()).sub(nextKnee), nextAnkle.sub(nextKnee));
-}
-
-function pointBone(bone: Object3D, from: Vector3, to: Vector3): void {
-  const parent = bone.parent!.getWorldQuaternion(new Quaternion());
-  const swing = new Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
-  bone.quaternion.premultiply(parent.clone().invert().multiply(swing).multiply(parent)).normalize();
+  try {
+    return {diceJump:bake('diceJump',1.04),jump:bake('jump',.52),fall:bake('fall',.30),land:bake('land',LAND_TIME)};
+  } finally { mixer.stopAllAction(); mixer.uncacheRoot(root); root.updateMatrixWorld(true); }
 }
