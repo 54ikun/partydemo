@@ -96,14 +96,14 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
   return clip;
 }
 
-// Angles are in the character's sagittal plane. Both arms follow the same
-// countermovement; the forearms bend a little later than the shoulders.
+// Both hands reach the dice; their accents and return paths are slightly different.
 function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array): void {
   const pitchAxis = new Vector3(1, 0, 0);
   const delta = new Quaternion();
   const swing = (t: number, start: number, peak: number, end: number) =>
     smooth(t, start, peak) * (1 - smooth(t, peak, end));
   for (const side of ['Left', 'Right']) {
+    const leading = side === 'Right';
     for (const joint of ['Shoulder', 'Arm', 'ForeArm', 'Hand']) {
       const bone = root.getObjectByName(`mixamorig${side}${joint}`);
       const track = clip.tracks.find(t => t.name === `${bone?.name}.quaternion`);
@@ -115,13 +115,17 @@ function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array):
       track.values = new Float32Array(times.length * 4);
       for (const [i, t] of times.entries()) {
         // Overlap the arcs so the wrists keep travelling as the upper arms reverse.
-        const back = swing(t, 0, .26, .47);
-        const reach = swing(t, .24, .575, .92);
-        const catchLanding = swing(t, .73, .89, 1.09);
-        const degrees = joint === 'Shoulder' ? 4 * back - 16 * swing(t, .22, .55, .89)
+        // Ease the offset in after standing and out before blending to idle.
+        // At the top the hands arrive about three 60 Hz frames apart.
+        const beat = t + (leading ? .026 : -.026) * smooth(t, 0, .18) * (1 - smooth(t, .94, 1.10));
+        const back = swing(beat, 0, .26, .47);
+        const reach = swing(beat, .24, .575, leading ? .89 : .95);
+        const catchLanding = swing(beat, .73, .89, 1.09);
+        const degrees = joint === 'Shoulder' ? 4 * back - 16 * swing(beat, .22, .55, .89)
           : joint === 'Arm' ? 28 * back - 112 * reach + 12 * catchLanding
-          : joint === 'ForeArm' ? -29 * swing(t, .30, .43, .58) - 12 * swing(t, .45, .61, .80) - 18 * swing(t, .68, .84, 1.04)
-          : 10 * swing(t, .28, .42, .58) - 8 * swing(t, .48, .62, .79) + 6 * catchLanding;
+          : joint === 'ForeArm' ? -29 * swing(beat, .30, .43, .58) - 12 * swing(beat, .45, .61, .80)
+            - (leading ? 14 : 24) * swing(beat, .68, .84, 1.04)
+          : 10 * swing(beat, .28, .42, .58) - 8 * swing(beat, .48, .62, .79) + 6 * catchLanding;
         delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees)).multiply(rest).toArray(track.values, i * 4);
       }
     }
