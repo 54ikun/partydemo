@@ -59,9 +59,11 @@ export function locomotion(r: Runner, mx: number, mz: number, falling = false): 
 }
 
 /** 朝移动方向转身，并把位置与动作同步到角色。 */
-export function syncRunnerRig(r: Runner, mx: number, mz: number, time: number, motion: CharacterMotion): void {
+export function syncRunnerRig(r: Runner, mx: number, mz: number, time: number, motion: CharacterMotion, smoothing = 1): void {
+  const previous = smoothing < 1 ? r.rig.root.position.clone() : null;
   if (Math.hypot(mx, mz) > 0.2) r.rig.root.rotation.y = Math.atan2(mx, mz);
   r.rig.root.position.set(r.x, r.y, r.z);
+  if (previous && previous.distanceTo(r.rig.root.position) < 3) r.rig.root.position.lerp(previous, 1 - smoothing);
   r.rig.updateMotion(time + r.player.id, motion);
 }
 

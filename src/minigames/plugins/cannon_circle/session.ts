@@ -1,21 +1,7 @@
 import * as THREE from 'three';
 import { defineSession, type MinigameContext } from '../../sdk';
-import {
-  IDLE_INTENT, applyPlayerIntent, canJump, jump, locomotion, runnerPosition, spawnRunners, syncRunnerRig,
-} from '../../kit/runner';
-
-interface CannonBall {
-  mesh: THREE.Mesh;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vz: number;
-  life: number;
-}
-
-const SPEED = 5.4;
-const ARENA_RADIUS = 5.75;
+import { locomotion, runnerPosition, spawnRunners, syncRunnerRig } from '../../kit/runner';
+import { simulationDriver } from '../../kit/simulation';
 
 function buildArena(ctx: MinigameContext): THREE.Group[] {
   const tex = ctx.textures;
@@ -97,9 +83,10 @@ function buildArena(ctx: MinigameContext): THREE.Group[] {
 }
 
 export default defineSession((ctx) => {
-  const cannons = buildArena(ctx);
+  buildArena(ctx);
   const runners = spawnRunners(ctx);
-  const balls: CannonBall[] = [];
+  const simulate = simulationDriver(ctx, 'cannon_circle');
+  const balls = new Map<number, THREE.Mesh>();
   const ballGeometry = new THREE.SphereGeometry(0.42, 16, 12);
   const ballMaterial = new THREE.MeshStandardMaterial({
     map: ctx.textures.castIron.map,
@@ -110,120 +97,24 @@ export default defineSession((ctx) => {
     emissive: 0x9e2a10,
     emissiveIntensity: 0.45,
   });
-  let spawnTimer = 0.7;
-
-  function fire(): void {
-    const elapsed = ctx.elapsed();
-    const cannon = cannons[Math.floor(ctx.random() * cannons.length)];
-    const aliveList = runners.filter((r) => r.alive);
-    const aimTarget = aliveList.length > 0 ? aliveList[Math.floor(ctx.random() * aliveList.length)] : { x: 0, z: 0 };
-    const jitterX = (ctx.random() - 0.5) * 2.2;
-    const jitterZ = (ctx.random() - 0.5) * 2.2;
-    const dx = aimTarget.x + jitterX - cannon.position.x;
-    const dz = aimTarget.z + jitterZ - cannon.position.z;
-    const len = Math.max(0.01, Math.hypot(dx, dz));
-    const ballSpeed = 7.2 + elapsed * 0.28;
-
-    const mesh = new THREE.Mesh(ballGeometry, ballMaterial);
-    mesh.castShadow = true;
-    mesh.position.set(cannon.position.x * 0.86, 0.55, cannon.position.z * 0.86);
-    ctx.root.add(mesh);
-    balls.push({
-      mesh,
-      x: mesh.position.x,
-      y: 0.55,
-      z: mesh.position.z,
-      vx: (dx / len) * ballSpeed,
-      vz: (dz / len) * ballSpeed,
-      life: 3.4,
-    });
-    ctx.sfx('cannonFire');
-  }
-
   return {
     update(dt, time, intents) {
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnTimer = Math.max(0.42, 1.05 - ctx.elapsed() * 0.038);
-        fire();
-      }
-
-      for (let i = balls.length - 1; i >= 0; i--) {
-        const b = balls[i];
-        b.x += b.vx * dt;
-        b.z += b.vz * dt;
-        b.life -= dt;
-        b.mesh.position.set(b.x, b.y, b.z);
-        b.mesh.rotation.x += dt * 4;
-        if (b.life <= 0) {
-          b.mesh.removeFromParent();
-          balls.splice(i, 1);
+      const state = simulate(dt, intents);
+      for (const [id, mesh] of balls) if (!state.balls.some(b => b.id === id)) { mesh.removeFromParent(); balls.delete(id); }
+      for (const b of state.balls) {
+        let mesh = balls.get(b.id);
+        if (!mesh) {
+          mesh = new THREE.Mesh(ballGeometry, ballMaterial);
+          mesh.castShadow = true; ctx.root.add(mesh); balls.set(b.id, mesh);
+          if (!ctx.authority) ctx.sfx('cannonFire');
         }
+        mesh.position.set(b.x, b.y, b.z); mesh.rotation.x += dt * 4;
       }
-
       for (const r of runners) {
-        if (!r.alive) {
-          r.vy -= 18 * dt;
-          r.x += r.vx * dt;
-          r.y += r.vy * dt;
-          r.z += r.vz * dt;
-          r.rig.root.position.set(r.x, r.y, r.z);
-          r.rig.root.rotation.x += 5 * dt;
-          continue;
-        }
-
-        r.jumpCooldown = Math.max(0, r.jumpCooldown - dt);
-        let mx = 0;
-        let mz = 0;
-        if (r.player.control !== 'ai') {
-          ({ mx, mz } = applyPlayerIntent(ctx, r, intents.get(r.player.id) ?? IDLE_INTENT, SPEED));
-        } else {
-          let dodgeX = -r.x * 0.4;
-          let dodgeZ = -r.z * 0.4;
-          for (const b of balls) {
-            const dx = r.x - b.x;
-            const dz = r.z - b.z;
-            const d = Math.hypot(dx, dz);
-            if (d < 3.6 && d > 0.01) {
-              const push = (3.6 - d) * 2.2;
-              dodgeX += (dx / d) * push - (b.vz / 8) * 1.4;
-              dodgeZ += (dz / d) * push + (b.vx / 8) * 1.4;
-              if (d < 1.55 && canJump(r) && ctx.random() < 0.14) jump(r, 8.2, 0.55);
-            }
-          }
-          const dl = Math.hypot(dodgeX, dodgeZ);
-          if (dl > 0.15) {
-            mx = (dodgeX / dl) * (SPEED * 0.88);
-            mz = (dodgeZ / dl) * (SPEED * 0.88);
-          }
-        }
-
-        r.x += mx * dt;
-        r.z += mz * dt;
-        const radial = Math.hypot(r.x, r.z);
-        if (radial > ARENA_RADIUS) {
-          r.x = (r.x / radial) * ARENA_RADIUS;
-          r.z = (r.z / radial) * ARENA_RADIUS;
-        }
-
-        r.vy -= 22 * dt;
-        r.y = Math.max(0, r.y + r.vy * dt);
-        if (r.y === 0) r.vy = 0;
-        syncRunnerRig(r, mx, mz, time, locomotion(r, mx, mz));
-
-        if (r.y < 0.95) {
-          for (const b of balls) {
-            if (Math.hypot(r.x - b.x, r.z - b.z) < 0.78) {
-              r.alive = false;
-              ctx.eliminate(r.player.id);
-              r.vx = b.vx * 0.9;
-              r.vy = 7.5;
-              r.vz = b.vz * 0.9;
-              ctx.sfx('explosion');
-              break;
-            }
-          }
-        }
+        const p = state.players.find(p => p.id === r.player.id)!;
+        Object.assign(r, p);
+        syncRunnerRig(r, p.vx, p.vz, time, locomotion(r, p.vx, p.vz), ctx.authority ? 1 - Math.exp(-20 * dt) : 1);
+        if (!p.alive) r.rig.root.rotation.x += dt * 5;
       }
     },
     getPlayerPosition: (playerId) => runnerPosition(runners, playerId),

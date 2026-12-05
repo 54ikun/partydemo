@@ -7,6 +7,26 @@ export const LANDING_RULES = Object.freeze({
   wormRounds: 1,
 });
 const MINIGAME_KEYS = Object.freeze([15, 10, 6, 3]);
+export function telemetry(player) {
+  return player.telemetry ??= { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0, stepsWalked: 0, itemsUsed: 0 };
+}
+export function changeKeys(player, amount) {
+  player.keys += amount;
+  telemetry(player)[amount >= 0 ? 'keysGained' : 'keysLost'] += Math.abs(amount);
+}
+export function settleMatch(players, mode = 'board') {
+  if (mode === 'mini') for (const p of players) p.goblets = telemetry(p).minigamesWon;
+  const awards = [
+    ['most_damage', '拳王争霸奖', '造成总伤害最高 (+1 圣杯)', 'damageDealt'],
+    ['most_keys', '宝藏大亨奖', '累计获得钥匙最多 (+1 圣杯)', 'keysGained'],
+    ['most_minigames', '竞技之星奖', '迷你游戏胜场最多 (+1 圣杯)', 'minigamesWon'],
+  ].map(([id, title, desc, field]) => {
+    const leaders = pickStatLeaders(players, p => telemetry(p)[field]);
+    return { id, title, desc, winnerIds: leaders.winners, statValue: leaders.val };
+  });
+  if (mode !== 'mini') for (const award of awards) for (const id of award.winnerIds) players.find(p => p.id === id).goblets++;
+  return { awards, ranked: rankPlayers(players) };
+}
 export function healedHp(hp, maxHp, amount) {
   return Math.min(maxHp, hp + amount);
 }

@@ -11,7 +11,7 @@ import type { MinigameTouchControl } from '../minigames/input';
 import { getMinigameManifest } from '../minigames/registry';
 import type { MinigameAction, MinigameManifest } from '../minigames/sdk';
 import { sound } from './sound';
-import type { GameSnapshot, MainMenuView, PlayerState } from './types';
+import type { GameSnapshot, MainMenuView, PlayerState, ItemId } from './types';
 
 const MINIGAME_ACTION_KEYS: Record<MinigameAction, string> = { primary: 'Space', secondary: 'F' };
 
@@ -1222,8 +1222,8 @@ export class UiController {
     this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
-        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? 'C1 权威连续回合' : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
-        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? '受限切片 · 禁道具/地图机关/小游戏/终局' : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
+        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c3 ? 'C3 棋盘与小游戏' : snap.boardTrial.c2 ? 'C2 道具与机关' : 'C1 权威连续回合') : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
+        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c3 ? '权威小游戏回圈 · 无C4整局终局/轮数限制' : snap.boardTrial.c2 ? '权威道具/机关 · 无小游戏/终局' : '受限切片 · 禁道具/地图机关/小游戏/终局') : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
         ${tideBadge}${wormBadge}
       </div>
       <div class="pp-players-row">${cards}</div>
@@ -1251,9 +1251,18 @@ export class UiController {
       const canRoll = snap.boardTrialCanAct && board.phase === 'await_roll';
       if (board.mode === 'board_turns') {
         const labels: Record<string, string> = { buy: `${board.window?.keyCosts?.buy ?? '费用未知'}钥匙开箱`, skip: '路过不开箱', stay: '继续步行/留在此格', fire: `${board.window?.keyCosts?.fire ?? '费用未知'}钥匙乘大炮`, keys: '死神：吸10钥匙', hp: '死神：吸8生命' };
+        const actor = board.players[board.turnSessionId];
+        const canItem = canRoll && board.c2 && !board.usedItemThisTurn && !actor.nukeTurns;
+        const inventory = (actor.items ?? []).map(item => {
+          const def = ITEMS_CATALOG[item as ItemId];
+          if (!def) return '';
+          const targets = def.targeting === 'select_enemy' ? board.order.filter(id => id !== board.turnSessionId) : [''];
+          return targets.map(id => `<button class="pp-tool-btn" data-online-item="${escapeHtml(item)}" data-target="${escapeHtml(id)}" ${canItem ? '' : 'disabled'}>${escapeHtml(def.name)}${id ? ' → ' + escapeHtml(snap.players[board.order.indexOf(id)]?.name ?? id) : ''}</button>`).join('');
+        }).join('');
         const choices = board.window?.choices.filter((choice): choice is string => typeof choice === 'string') ?? [];
-        this.bottomDock.innerHTML = `<div class="pp-dock-status">第 ${board.round} 轮 · 当前 ${escapeHtml(active?.name ?? '')} · ${escapeHtml(board.phase)} · 窗口 ${escapeHtml(board.window?.id ?? '—')} · 截止 ${board.window ? escapeHtml(new Date(board.window.deadline).toLocaleTimeString()) : '—'}</div><div class="pp-empty-bag">${escapeHtml(board.limits ?? '')}<br>${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><div class="pp-dock-body"><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button>${choices.map(choice => `<button class="pp-tool-btn" data-board-choice="${escapeHtml(choice)}" ${snap.boardTrialCanAct ? '' : 'disabled'}>${escapeHtml(labels[choice] ?? choice)}</button>`).join('')}</div>`;
+        this.bottomDock.innerHTML = `<div class="pp-dock-status">第 ${board.round} 轮 · 当前 ${escapeHtml(active?.name ?? '')} · ${escapeHtml(board.phase)} · 窗口 ${escapeHtml(board.window?.id ?? '—')} · 截止 ${board.window ? escapeHtml(new Date(board.window.deadline).toLocaleTimeString()) : '—'}</div><div class="pp-empty-bag">${escapeHtml(board.limits ?? '')}<br>${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><div class="pp-dock-body"><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button>${inventory}${choices.map(choice => `<button class="pp-tool-btn" data-board-choice="${escapeHtml(choice)}" ${snap.boardTrialCanAct ? '' : 'disabled'}>${escapeHtml(labels[choice] ?? choice)}</button>`).join('')}</div>`;
         this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
+        this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-online-item]').forEach(button => button.onclick = () => this.controller.useOnlineItem(button.dataset.onlineItem!, button.dataset.target || null));
         this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-board-choice]').forEach(button => button.onclick = () => this.controller.chooseOnlineInteraction(button.dataset.boardChoice!));
         return;
       }
@@ -1380,6 +1389,10 @@ export class UiController {
         <button id="btn-minigame-start" class="pp-primary-btn">🔥 立即开战</button>
       </div>
     `;
+    if (this.controller.getSnapshot().boardTrial?.c3) {
+      const button = this.minigameBanner.querySelector<HTMLButtonElement>('#btn-minigame-start');
+      if (button) { button.disabled = true; button.textContent = '全员资源就绪后，由服务器倒计时开始'; }
+    }
     this.minigameBanner.querySelector('#btn-minigame-start')?.addEventListener('click', () => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       this.controller.beginMinigamePlay();
@@ -1403,7 +1416,7 @@ export class UiController {
       })
       .join('');
 
-    const nextText = snap.round >= snap.maxRounds ? '🏆 进入 Pummel Awards 颁奖典礼' : '➡️ 返回棋盘 · 下一回合';
+    const nextText = snap.boardTrial?.c4 ? '服务器将在结果窗口结束后继续或进入终局颁奖' : snap.boardTrial?.c3 ? '服务器将在结果窗口结束后返回棋盘（无最终颁奖）' : snap.round >= snap.maxRounds ? '🏆 进入 Pummel Awards 颁奖典礼' : '➡️ 返回棋盘 · 下一回合';
 
     this.resultOverlay.innerHTML = `
       <div class="pp-modal-card wide">
@@ -1460,6 +1473,12 @@ export class UiController {
         </div>
       </div>
     `;
+    if (this.controller.isNetworkMatch) {
+      const restart = this.podiumOverlay.querySelector<HTMLButtonElement>('#btn-restart-party');
+      if (restart) { restart.textContent = '房主返回大厅 / 再开一局'; restart.disabled = !this.onlineParty.getSnapshot().connectedRoom?.isHost; }
+      const home = this.podiumOverlay.querySelector('#btn-podium-home');
+      if (home) home.textContent = '离开联机房间';
+    }
     this.podiumOverlay.querySelector('#btn-restart-party')?.addEventListener('click', () => {
       this.controller.restartMatch();
     });

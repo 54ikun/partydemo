@@ -41,14 +41,22 @@ test('昵称移除控制字符、裁剪长度与空名回退', () => {
   assert.equal(lobby.cleanName(' \n ', '默认'), '默认');
   assert.equal(lobby.cleanName(null), '海盗');
 });
-test('开局要求满员、真人和所有真人在线，不额外要求准备', () => {
-  const rules = lobby.normalizeRules({ maxPlayers:4 });
+test('开局至少两名入座玩家，容量不是满额要求，真人在线且不额外要求准备', () => {
   const human = { bot:false, online:true, ready:false };
   const bot = { bot:true, online:false, ready:false };
-  assert.equal(lobby.roomCanStart([human, bot, bot, bot], rules), true);
-  assert.equal(lobby.roomCanStart([human, bot, bot], rules), false);
-  assert.equal(lobby.roomCanStart([bot, bot, bot, bot], rules), false);
-  assert.equal(lobby.roomCanStart([{ ...human, online:false }, bot, bot, bot], rules), false);
+  for (const maxPlayers of [4, 8]) {
+    const rules = lobby.normalizeRules({ maxPlayers });
+    assert.equal(lobby.roomCanStart([], rules), false);
+    assert.equal(lobby.roomCanStart([human], rules), false);
+    for (const count of [2, 3, maxPlayers]) assert.equal(lobby.roomCanStart([human, ...Array(count-1).fill(bot)], rules), true);
+    assert.equal(lobby.roomCanStart([bot, bot], rules), false);
+    assert.equal(lobby.roomCanStart([{ ...human, online:false }, bot], rules), false);
+    assert.equal(lobby.roomCanStart([human, ...Array(maxPlayers).fill(bot)], rules), false);
+    assert.equal(lobby.roomCanStart([{...human,slot:0}, {...human,slot:-1}], rules), false);
+    assert.equal(lobby.roomCanStart([{...human,slot:0}, {...bot,slot:3}, {...human,slot:-1,online:false}], rules), true);
+  }
+  assert.equal(compatibleLobby.roomCanStart, lobby.roomCanStart);
+  assert.equal(lobby.normalizeRules({maxPlayers:2}).maxPlayers, 8);
 });
 test('零和负伤害不消耗仙人掌', () => {
   for (const amount of [0, -3]) assert.deepEqual(resolveDamage(victim({ hasCactus:true }), amount, true), { hp:30, hasCactus:true, blocked:false, damage:0, droppedKeys:0, lethal:false });

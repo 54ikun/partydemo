@@ -34,6 +34,39 @@ test('session orchestrates an explicitly limited board trial without coupling to
   assert.equal(session.command('host', 'start_match', {}).error, 'MATCH_NOT_IMPLEMENTED');
 });
 
+test('两人开局：C1/C2及旧移动入口保留房主、真人、在线、模式和资源ready限制', () => {
+  for (const type of ['start_board_trial', 'start_board_turns', 'start_board_items']) {
+    const session = createNetworkSession({ maps: { pirate: mapData }, random: () => 0 });
+    session.join('host', '甲');
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_REQUIRES_HUMANS');
+    session.join('guest', '乙');
+    assert.equal(session.lobby.rules.maxPlayers, 8);
+    assert.equal(session.command('guest', type, {}).error, 'HOST_ONLY');
+    session.command('guest', 'lobby_sit', {slot:-1});
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_REQUIRES_HUMANS');
+    session.command('guest', 'lobby_sit', {slot:7});
+    session.disconnect('guest');
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_REQUIRES_HUMANS');
+    assert.equal(session.command('guest', type, {}).error, 'PLAYER_OFFLINE');
+    session.resume('guest');
+    session.command('host', 'lobby_bot', {action:'add'});
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_REQUIRES_HUMANS');
+    session.command('host', 'lobby_bot', {action:'remove',slot:1});
+    session.command('host', 'lobby_rules', {mode:'mini'});
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_BOARD_MODE_ONLY');
+    session.command('host', 'lobby_rules', {mode:'board'});
+    assert.equal(session.command('host', type, {}).ok, true);
+    assert.equal(session.command('host', type, {}).error, 'TRIAL_ALREADY_RUNNING');
+    const generation = session.preparation.generation;
+    assert.equal(session.command('guest','board_load_ready',{generation:generation-1}).error,'STALE_LOAD_GENERATION');
+    session.command('host','board_load_ready',{generation});
+    assert.equal(session.board,null);
+    session.command('guest','board_load_ready',{generation});
+    assert.ok(session.board);
+    assert.equal(Object.keys(session.board.players).length,2);
+  }
+});
+
 test('trial does not silently accept bots or mini-only mode', () => {
   const session = createNetworkSession({ maps: { pirate: mapData } });
   joinLobby(session.lobby, 'host', '甲');

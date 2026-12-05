@@ -74,6 +74,8 @@ export interface MinigameContext {
   readonly players: readonly MinigamePlayer[];
   readonly textures: RealisticTextureBank;
   readonly durationSec: number;
+  /** 联机仅读取权威投影，插件不得推进模拟。 */
+  readonly authority?: () => import('../domain/minigame-simulation.mjs').MinigameSimulation;
   /** 本局已进行的秒数。 */
   elapsed(): number;
   /** 本局可复现的随机数 [0, 1)。玩法随机请使用它而非 Math.random，便于将来服务端重放。 */
@@ -87,7 +89,7 @@ export interface MinigameContext {
   isEliminated(playerId: number): boolean;
   setScore(playerId: number, score: number): void;
   /** 提前结束本局；未调用时由宿主在超时或仅剩一人存活（survival）时结束。 */
-  finish(): void;
+  finish(standings?: import('../domain/minigame-simulation.mjs').SimulationStanding[]): void;
 }
 
 export interface MinigameSession {

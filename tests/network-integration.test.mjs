@@ -4,6 +4,134 @@ import { createServer } from 'node:net';
 import { Client } from '@colyseus/sdk';
 import { startStandaloneServer } from '../ds/standalone.mjs';
 
+test('C4定向真实WebSocket：短比赛完整终局、恢复同结果及房主返回新代次', { timeout: 15000 }, async () => {
+  let clock = 1000;
+  const port = await freePort();
+  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { introMs: 1, resultMs: 5, durationSec: 0.05 } } });
+  const rooms = [];
+  try {
+    const client = new Client(`http://127.0.0.1:${port}`);
+    let a = await client.create('party', { protocolVersion: 1 }); rooms.push(a);
+    a.reconnection.enabled = false; a.onMessage('snapshot', () => {});
+    const credential = await identity(a);
+    const b = await client.joinById(a.roomId, { protocolVersion: 1 }); rooms.push(b);
+    b.reconnection.enabled = false; b.onMessage('identity', () => {});
+    const receive = inbox(b, 'snapshot');
+    const authority = (await import('@colyseus/core')).matchMaker.getLocalRoomById(a.roomId);
+    let seqA = 0, seqB = 0, resultsA = inbox(a, 'command_result');
+    const resultsB = inbox(b, 'command_result');
+    const command = async (room, type, payload) => {
+      const sequence = room === a ? ++seqA : ++seqB;
+      room.send('command', { protocolVersion: 1, sequence, type, payload });
+      return (room === a ? resultsA : resultsB)(r => r.sequence === sequence);
+    };
+    // 仅服务端测试配置缩短比赛，不提供网络跳轮或发奖接口。
+    authority.session.lobby.rules.rounds = 1;
+    authority.session.lobby.rules.trophies = 20;
+    assert.equal((await command(b, 'start_board_match', {})).ok, false);
+    assert.equal((await command(a, 'start_board_match', {})).ok, true);
+    const generation = authority.session.preparation.generation;
+    await command(a, 'board_load_ready', { generation }); await command(b, 'board_load_ready', { generation });
+    const tick = ms => { clock += ms; authority.session.tick(); authority.broadcastSnapshot(); };
+    for (let i = 0; i < 300 && !authority.snapshot().minigame; i++) tick(1000);
+    const mini = authority.snapshot().minigame;
+    assert.ok(mini);
+    await command(a, 'minigame_ready', { generation: mini.generation });
+    await command(b, 'minigame_ready', { generation: mini.generation });
+    tick(1); tick(2); tick(100); tick(6);
+    const final = structuredClone(authority.snapshot().final);
+    assert.equal(final.reason, 'rounds'); assert.equal(final.standings.length, 2);
+    const remote = await receive(s => s.final?.generation === generation);
+    assert.deepEqual(remote.final, final);
+    assert.equal((await command(a, 'roll_dice', { windowId: `${generation}:1` })).ok, false);
+    a.connection.transport.ws.close();
+    await receive(s => s.players[credential.playerId]?.online === false);
+    a = await client.joinById(a.roomId, { protocolVersion: 1, recoveryToken: credential.recoveryToken }); rooms.push(a);
+    a.reconnection.enabled = false; a.onMessage('identity', () => {}); a.onMessage('snapshot', () => {});
+    seqA = 0; resultsA = inbox(a, 'command_result');
+    const restored = await receive(s => s.players[credential.playerId]?.online && s.final);
+    assert.deepEqual(restored.final, final);
+    assert.equal((await command(b, 'match_return_lobby', { generation })).ok, false);
+    assert.equal((await command(a, 'match_return_lobby', { generation })).ok, true);
+    assert.equal(authority.snapshot().final, null);
+    assert.equal((await command(a, 'start_board_match', {})).ok, true);
+    assert.ok(authority.session.preparation.generation > generation);
+    assert.equal((await command(b, 'board_load_ready', { generation })).ok, false);
+  } finally {
+    await Promise.all(rooms.filter(room => room.connection?.isOpen).map(room => room.leave().catch(() => {})));
+    await instance.close();
+  }
+});
+
+test('C3定向真实WebSocket：两款完整棋盘轮转、输入与恢复、奖励回圈', { timeout: 20000 }, async () => {
+  let clock = 1000;
+  const port = await freePort();
+  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { introMs: 10, resultMs: 10, durationSec: 0.4 } } });
+  const rooms = [];
+  try {
+    const client = new Client(`http://127.0.0.1:${port}`);
+    let a = await client.create('party', { protocolVersion: 1 }); rooms.push(a);
+    a.reconnection.enabled = false; a.onMessage('snapshot', () => {});
+    const credential = await identity(a);
+    const b = await client.joinById(a.roomId, { protocolVersion: 1 }); rooms.push(b);
+    b.reconnection.enabled = false; b.onMessage('identity', () => {});
+    const receive = inbox(b, 'snapshot');
+    const authority = (await import('@colyseus/core')).matchMaker.getLocalRoomById(a.roomId);
+    let seqA = 0, seqB = 0, resultsA = inbox(a, 'command_result');
+    const resultsB = inbox(b, 'command_result');
+    const command = async (room, type, payload) => {
+      const sequence = room === a ? ++seqA : ++seqB;
+      room.send('command', { protocolVersion: 1, sequence, type, payload });
+      return (room === a ? resultsA : resultsB)(r => r.sequence === sequence);
+    };
+    assert.equal((await command(b, 'start_board_minigames', {})).ok, false);
+    assert.equal((await command(a, 'start_board_minigames', {})).ok, true);
+    const generation = authority.session.preparation.generation;
+    await command(a, 'board_load_ready', { generation }); await command(b, 'board_load_ready', { generation });
+    async function tick(ms) { clock += ms; authority.session.tick(); authority.broadcastSnapshot(); }
+    for (const game of ['cannon_circle', 'breaking_blocks']) {
+      // 真实地图轮转，服务端短窗口自动选择；不通过网络暴露跳轮或发奖励命令。
+      for (let i = 0; i < 300 && !authority.snapshot().minigame; i++) await tick(1000);
+      let mini = authority.snapshot().minigame;
+      assert.ok(mini); assert.equal(mini.simulation.id, game);
+      const mg = mini.generation;
+      assert.equal((await command(a, 'minigame_ready', { generation: 'old' })).ok, false);
+      await command(a, 'minigame_ready', { generation: mg }); await command(b, 'minigame_ready', { generation: mg });
+      await tick(1); await tick(11);
+      const input = { generation: mg, tick: 0, intent: { moveX: 1, moveZ: 0, primary: false, secondary: false } };
+      assert.equal((await command(b, 'minigame_input', { ...input, playerId: credential.playerId })).ok, false);
+      assert.equal((await command(a, 'minigame_input', input)).ok, true);
+      a.send('command', { protocolVersion: 1, sequence: seqA, type: 'minigame_input', payload: input });
+      assert.equal((await resultsA(r => r.sequence === seqA && r.error === 'STALE_SEQUENCE')).ok, false);
+      const beforeX = authority.snapshot().minigame.simulation.players[0].x;
+      if (game === 'cannon_circle') {
+        a.connection.transport.ws.close();
+        await receive(s => s.players[credential.playerId]?.online === false);
+        await tick(100);
+        assert.equal(authority.snapshot().minigame.simulation.players[0].x, beforeX);
+        a = await client.joinById(a.roomId, { protocolVersion: 1, recoveryToken: credential.recoveryToken }); rooms.push(a);
+        a.reconnection.enabled = false; a.onMessage('identity', () => {}); a.onMessage('snapshot', () => {});
+        seqA = 0; resultsA = inbox(a, 'command_result');
+        const restored = await receive(s => s.players[credential.playerId]?.online && s.minigame?.simulation.tick >= 6);
+        assert.equal(restored.minigame.simulation.players[0].x, beforeX);
+      }
+      for (let i = 0; i < 8 && authority.snapshot().minigame.phase === 'playing'; i++) await tick(100);
+      mini = authority.snapshot().minigame;
+      assert.equal(mini.phase, 'result'); assert.equal(mini.rewards.length, 2);
+      const players = structuredClone(authority.session.board.players);
+      await tick(1); assert.deepEqual(authority.session.board.players, players);
+      assert.equal((await command(b, 'minigame_input', input)).ok, false);
+      await tick(11);
+      assert.equal(authority.snapshot().minigame, null); assert.equal(authority.session.board.phase, 'await_roll');
+      assert.ok(authority.session.board.window);
+      await receive(s => s.minigame?.generation === mg && s.minigame.phase === 'result');
+    }
+  } finally {
+    await Promise.all(rooms.filter(room => room.connection?.isOpen).map(room => room.leave().catch(() => {})));
+    await instance.close();
+  }
+});
+
 async function freePort() {
   const socket = createServer();
   await new Promise((resolve, reject) => { socket.once('error', reject); socket.listen(0, '127.0.0.1', resolve); });
@@ -113,6 +241,51 @@ for (const map of ['pirate', 'wreck']) test(`C1真实WebSocket ${map}双人多�
     assert.equal((await command(b,'roll_dice',{windowId:originalWindow})).ok,false);
   } finally {
     await Promise.all(rooms.filter(room=>room.connection?.isOpen).map(room=>room.leave().catch(()=>{})));
+    await instance.close();
+  }
+});
+
+test('C2定向真实WebSocket道具命令身份、伪造数值、重复窗口及快照', { timeout: 20000 }, async () => {
+  const instance = await startStandaloneServer({ port: await freePort(), now: () => 1000 });
+  const rooms = [];
+  try {
+    const client = new Client(`http://127.0.0.1:${instance.port}`);
+    const a = await client.create('party', { protocolVersion: 1 }); rooms.push(a);
+    a.onMessage('snapshot',()=>{}); await identity(a);
+    const b = await client.joinById(a.roomId, { protocolVersion: 1 }); rooms.push(b);
+    const states = inbox(b,'snapshot'); await identity(b);
+    const results = new Map([[a,inbox(a,'command_result')],[b,inbox(b,'command_result')]]);
+    const sequences = new Map([[a,0],[b,0]]);
+    async function command(room,type,payload) {
+      const sequence=sequences.get(room)+1; sequences.set(room,sequence);
+      room.send('command',{protocolVersion:1,sequence,type,payload,playerId:a.sessionId});
+      return results.get(room)(r=>r.sequence===sequence);
+    }
+    const authority = await (await import('@colyseus/core')).matchMaker.getLocalRoomById(a.roomId);
+    assert.equal((await command(a,'start_board_items',{})).ok,true);
+    const generation=authority.session.preparation.generation;
+    await command(a,'board_load_ready',{generation}); await command(b,'board_load_ready',{generation});
+    const board=authority.session.board;
+    assert.equal(board.c2,true);
+    // 仅服务端测试fixture发库存，客户端仍只能提交意图。
+    board.players[a.sessionId].items=['boxing_glove'];
+    const payload={windowId:board.window.id,itemId:'boxing_glove',targetId:b.sessionId};
+    const before=structuredClone(board);
+    assert.equal((await command(b,'use_item',payload)).ok,false);
+    assert.equal((await command(a,'use_item',{...payload,damage:999})).ok,false);
+    assert.equal((await command(a,'use_item',{...payload,targetId:a.sessionId})).ok,false);
+    assert.deepEqual(authority.session.board,before);
+    assert.equal((await command(a,'use_item',payload)).ok,true);
+    const after=structuredClone(authority.session.board);
+    assert.equal(after.players[a.sessionId].items.length,0);
+    assert.equal(after.droppedKeys[0].ownerId,b.sessionId);
+    assert.equal((await command(a,'use_item',payload)).ok,false);
+    assert.deepEqual(authority.session.board,after);
+    b.send('request_snapshot');
+    const snapshot=await states(s=>s.board?.lastItem?.item==='boxing_glove');
+    assert.deepEqual(snapshot.board.players,after.players);
+  } finally {
+    await Promise.all(rooms.filter(r=>r.connection?.isOpen).map(r=>r.leave().catch(()=>{})));
     await instance.close();
   }
 });

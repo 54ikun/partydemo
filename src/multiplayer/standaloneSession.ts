@@ -2,6 +2,12 @@ import { Client, type Room } from '@colyseus/sdk';
 import type { OnlineLobbySnapshot } from './onlinePartySystem';
 import type { BoardTrialState as NetworkBoardState } from '../domain/network-board.mjs';
 
+export interface MatchFinal {
+  generation: number; reason: 'goblets' | 'rounds'; winnerId: string; completedRounds: number;
+  standings: { id: string; slot: number; name: string; goblets: number; keys: number; telemetry: import('../domain/board-rewards.mjs').Telemetry }[];
+  awards: { id: string; title: string; desc: string; winnerIds: string[]; statValue: number }[];
+}
+
 export interface BoardPreparation {
   board: NetworkBoardState;
   generation: number;
@@ -11,6 +17,7 @@ export interface BoardPreparation {
 }
 
 export interface StandaloneSnapshot {
+  final?: MatchFinal | null;
   protocolVersion: 1;
   revision: number;
   rules: unknown;
@@ -21,6 +28,7 @@ export interface StandaloneSnapshot {
     goblets: number; nodeId: number;
   }>;
   chat: { name: string; text: string }[];
+  minigame?: import('../domain/network-minigame.mjs').NetworkMinigame | null;
   board?: NetworkBoardState | null;
   preparation?: BoardPreparation | null;
   trialGeneration?: number;

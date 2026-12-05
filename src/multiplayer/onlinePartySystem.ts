@@ -61,6 +61,8 @@ export interface OnlineRoomView {
   miniHit: boolean;
   miniKind: string;
   miniTarget: number;
+  final?: import('./standaloneSession').MatchFinal | null;
+  minigame?: import('../domain/network-minigame.mjs').NetworkMinigame | null;
   board?: NetworkBoardState | null;
   preparation?: BoardPreparation | null;
   trialGeneration?: number;
@@ -167,6 +169,7 @@ export class OnlinePartySystem {
 
   public onChange: (() => void) | null = null;
   public onToast: ((text: string, tone: 'info' | 'good' | 'danger' | 'gold') => void) | null = null;
+  public onConnectionLost: (() => void) | null = null;
   public onRoomStateSync: ((view: OnlineRoomView | null) => void) | null = null;
 
   private readonly standalone: StandaloneSession | null;
@@ -176,7 +179,10 @@ export class OnlinePartySystem {
     if (this.standalone) {
       this.unsubRuntime = () => {};
       this.unsubResumeFail = () => {};
-      this.standalone.onChange = () => this.emitChange();
+      this.standalone.onChange = () => {
+        if (this.standalone?.getSnapshot().connectionState !== 'connected') this.onConnectionLost?.();
+        this.emitChange();
+      };
       this.standalone.onToast = (text, tone) => this.onToast?.(text, tone);
       this.standalone.onSnapshot = (snapshot, roomId, sessionId) => this.rebuildStandaloneView(snapshot, roomId, sessionId);
       return;
@@ -618,7 +624,9 @@ export class OnlinePartySystem {
       turnSessionId: '', chestNodeId: -1, lastEvent: '', winnerSessionId: '', winnerName: '',
       finished: false, players, isHost: snapshot.hostSessionId === sessionId, isMyTurn: false,
       rules, chat: snapshot.chat, miniPhase: '', miniHit: false, miniKind: '', miniTarget: -1,
+      final: snapshot.final ?? null,
       board: snapshot.board ?? null,
+      minigame: snapshot.minigame ?? null,
       preparation: snapshot.preparation ?? null,
       trialGeneration: snapshot.trialGeneration,
       notice: snapshot.notice,

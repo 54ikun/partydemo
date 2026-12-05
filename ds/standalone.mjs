@@ -19,7 +19,7 @@ export class StandalonePartyRoom extends Room {
     this.autoDispose = false;
     this.credentials = new Map();
     this.bindings = new Map();
-    this.session = createNetworkSession({ maps, diceRules, boardRules: { maxHp: gameConfig.maxHp, startKeys: gameConfig.startKeys, chestKeyCost: gameConfig.chestKeyCost, operationMs: gameConfig.operationMs, ...this.boardRules }, ...this.recoveryOptions });
+    this.session = createNetworkSession({ maps, diceRules, boardRules: { maxHp: gameConfig.maxHp, startKeys: gameConfig.startKeys, chestKeyCost: gameConfig.chestKeyCost, operationMs: gameConfig.operationMs, weaponCacheRespawnTurns: gameConfig.weaponCacheRespawnTurns, ...this.boardRules }, ...this.recoveryOptions });
     this.lobby = this.session.lobby;
     this.gates = new Map();
     this.setMetadata({ title: '独立联机 · 棋盘移动实验' });
@@ -46,7 +46,7 @@ export class StandalonePartyRoom extends Room {
         ? this.session.command(this.bindings.get(client.sessionId), message.type, message.payload)
         : admitted;
       client.send('command_result', { sequence: Number.isSafeInteger(message?.sequence) ? message.sequence : 0, ...result });
-      if (result.ok || revision !== this.lobby.revision) this.broadcastSnapshot();
+      if ((result.ok && message.type !== 'minigame_input') || revision !== this.lobby.revision) this.broadcastSnapshot();
     });
   }
 

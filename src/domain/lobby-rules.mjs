@@ -28,5 +28,6 @@ export function normalizeLook(raw, index=0) {
   };
 }
 export function roomCanStart(slots, rules) {
-  return slots.length === rules.maxPlayers && slots.some(p=>!p.bot) && slots.every(p=>p.bot || p.online);
+  const seated = slots.filter(p=>p.slot === undefined || p.slot >= 0);
+  return seated.length >= 2 && seated.length <= rules.maxPlayers && seated.some(p=>!p.bot) && seated.every(p=>p.bot || p.online);
 }

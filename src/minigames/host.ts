@@ -16,6 +16,8 @@ const ACTIONS: readonly MinigameAction[] = ['primary', 'secondary'];
 export interface MinigameStartOptions {
   durationSec?: number;
   seed?: number;
+  authority?: () => import('../domain/minigame-simulation.mjs').MinigameSimulation;
+  sendInput?: (intent: MinigameIntent) => void;
 }
 
 function createRandom(seed: number): () => number {
@@ -57,8 +59,11 @@ export class MinigameHost {
   private generation = 0;
   private running = false;
   private finishRequested = false;
+  private simulationStandings: import('../domain/minigame-simulation.mjs').SimulationStanding[] | null = null;
   private elapsed = 0;
   private duration = 16;
+  private networkOptions: MinigameStartOptions = {};
+  private inputBudget = 0;
   private onComplete: ((standings: MinigameStanding[]) => void) | null = null;
 
   public readonly releaseKeys = () => this.input.release();
@@ -114,6 +119,8 @@ export class MinigameHost {
     options: MinigameStartOptions = {},
   ): void {
     this.clearArena();
+    this.networkOptions = options;
+    this.inputBudget = 0;
     const manifest = getMinigameManifest(id);
     if (!manifest) throw new Error(`未注册的小游戏：${id}`);
     this.manifest = manifest;
@@ -121,9 +128,10 @@ export class MinigameHost {
     this.elapsed = 0;
     this.running = true;
     this.finishRequested = false;
+    this.simulationStandings = null;
     this.onComplete = onComplete;
     this.group.visible = true;
-    this.players = players.map((p, slot) => ({ id: p.id, name: p.name, control: p.isHuman ? 'local' : 'ai', color: p.colorNum, slot }));
+    this.players = players.map((p, slot) => ({ id: p.id, name: p.name, control: p.isHuman ? 'local' : options.authority ? 'remote' : 'ai', color: p.colorNum, slot }));
     for (const p of players) this.playerStates.set(p.id, p);
     this.input.setActive(true, ACTIONS.filter((action) => manifest.actions?.[action]));
 
@@ -146,6 +154,7 @@ export class MinigameHost {
       players: this.players,
       textures: getRealisticTextureBank(),
       durationSec: this.duration,
+      authority: this.networkOptions.authority,
       elapsed: () => this.elapsed,
       random: createRandom(seed),
       sfx: (name) => { if (live()) sound[name](); },
@@ -172,13 +181,26 @@ export class MinigameHost {
       setScore: (id, score) => {
         if (live() && known(id) && Number.isFinite(score)) this.scores.set(id, score);
       },
-      finish: () => { if (live()) this.finishRequested = true; },
+      finish: (standings) => { if (live()) { this.finishRequested = true; this.simulationStandings = standings ?? null; } },
     };
   }
 
   public update(dt: number, totalTime: number): void {
     if (!this.running || !this.manifest) return;
     const step = Math.min(dt, 0.05);
+    if (this.networkOptions.authority) {
+      const state = this.networkOptions.authority();
+      this.elapsed = state.elapsed;
+      this.eliminatedAt.clear();
+      for (const p of state.players) if (!p.alive) this.eliminatedAt.set(p.id, p.eliminatedAt);
+      this.inputBudget += step;
+      if (this.inputBudget >= 0.1) {
+        this.inputBudget %= 0.1;
+        this.networkOptions.sendInput?.(this.input.read());
+      }
+      this.session?.update(step, totalTime, new Map());
+      return;
+    }
     this.elapsed += step;
     if (this.session && !this.finishRequested) {
       this.intents.clear();
@@ -192,19 +214,25 @@ export class MinigameHost {
       }
     }
     const lastStanding = this.getAliveCount() <= (this.manifest.scoring === 'survival' ? 1 : 0);
-    if (!this.session || this.finishRequested || lastStanding || this.elapsed >= this.duration) this.finish();
+    const sharedSimulation = this.manifest.id === 'cannon_circle' || this.manifest.id === 'breaking_blocks';
+    if (!this.session || this.finishRequested || (!sharedSimulation && (lastStanding || this.elapsed >= this.duration))) this.finish();
   }
 
   private finish(): void {
     if (!this.running || !this.manifest) return;
     this.running = false;
     this.input.setActive(false);
-    const ranks = rankMinigame(
+    const ranks = this.simulationStandings ?? rankMinigame(
       this.players.map((p) => ({ playerId: p.id, eliminatedAt: this.eliminatedAt.get(p.id) ?? -1, score: this.scores.get(p.id) })),
       this.manifest.scoring,
       this.elapsed,
     );
     this.onComplete?.(ranks.map((r) => ({ ...r, keysAwarded: 0, itemAwarded: null })));
+  }
+
+  public async ready(): Promise<void> {
+    if (!this.session) throw new Error('小游戏会话加载失败');
+    await Promise.all([...this.rigs.values()].map(rig => rig.ready));
   }
 
   public stopAndHide(): void {

@@ -56,6 +56,7 @@ export function createGameApp(container: HTMLElement): GameApp {
   const onlineParty = new OnlinePartySystem();
   onlineParty.onToast = (text, tone) => controller.emitExternalToast(text, tone);
   onlineParty.onRoomStateSync = room => controller.applyOnlineRoom(room);
+  onlineParty.onConnectionLost = () => controller.clearInput();
   controller.commandSink = (type, payload) => onlineParty.sendLobby(type, payload);
   controller.onLeaveBoardTrial = () => { void onlineParty.leaveCurrentOrConflictRoom(); };
   const characterImages = new LobbyCharacterImages(renderer);

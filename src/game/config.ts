@@ -1,4 +1,5 @@
 import rawGameConfig from '../../configs/game.json';
+import { ITEM_RULES, NORMAL_ITEMS, SUPER_ITEMS } from '../domain/board-items.mjs';
 import type { ItemDefinition, ItemId, MatchPreset } from './types';
 
 export interface GameRulesConfig {
@@ -184,13 +185,8 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
   },
 };
 
-export const NORMAL_ITEM_POOL: ItemId[] = [
-  'boxing_glove',
-  'health_kit',
-  'wrecking_ball',
-  'rocket_skewer',
-  'swap_portal',
-  'cactus_disguise',
-];
-
-export const SUPER_ITEM_POOL: ItemId[] = ['giga_laser', 'nuke_barrel'];
+for (const id of Object.keys(ITEMS_CATALOG) as ItemId[]) {
+  ITEMS_CATALOG[id].allowsRollAfterUse = ITEM_RULES[id].roll;
+}
+export const NORMAL_ITEM_POOL = NORMAL_ITEMS as ItemId[];
+export const SUPER_ITEM_POOL = SUPER_ITEMS as ItemId[];

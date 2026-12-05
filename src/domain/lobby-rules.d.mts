@@ -10,4 +10,4 @@ export const RULE_GROUPS: Record<'standard'|'quick'|'minigames', Readonly<PartyR
 export function cleanName(value: unknown, fallback?:string):string;
 export function normalizeRules(raw:unknown):PartyRules;
 export function normalizeLook(raw:unknown, index?:number):PartyLook;
-export function roomCanStart(slots:readonly {bot:boolean;online:boolean;ready:boolean}[], rules:PartyRules):boolean;
+export function roomCanStart(slots:readonly {slot?:number;bot:boolean;online:boolean;ready:boolean}[], rules:PartyRules):boolean;

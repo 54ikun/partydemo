@@ -18,9 +18,9 @@ export function readCheckpoint():MatchCheckpoint|null {
     if (!saved || !Array.isArray(saved.match?.seats) || !Array.isArray(saved.players) || !Array.isArray(saved.order)) return null;
     const rules = normalizeRules(saved.match.rules);
     const { seats } = saved.match;
-    if (seats.length !== rules.maxPlayers || saved.players.length !== seats.length || seats.filter(s=>s.self&&!s.bot).length!==1 || new Set(seats.map(s=>s.slot)).size!==seats.length) return null;
+    if (seats.length < 2 || seats.length > rules.maxPlayers || saved.players.length !== seats.length || seats.filter(s=>s.self&&!s.bot).length!==1 || new Set(seats.map(s=>s.slot)).size!==seats.length) return null;
     const validIndex = (n:number, len:number) => Number.isInteger(n) && n>=0 && n<len;
-    if (!seats.every(s=>validIndex(s.slot,8)) || saved.order.length!==seats.length || new Set(saved.order).size!==seats.length || !saved.order.every(i=>validIndex(i,seats.length))) return null;
+    if (!seats.every(s=>validIndex(s.slot,rules.maxPlayers)) || saved.order.length!==seats.length || new Set(saved.order).size!==seats.length || !saved.order.every(i=>validIndex(i,seats.length))) return null;
     const nodeCount = current === null ? 24 : getMapNodeCount(rules.map);
     if (!saved.players.every((p,i)=>p.id===i && validIndex(p.nodeId,nodeCount) && Number.isFinite(p.hp) && Number.isFinite(p.keys) && Number.isFinite(p.goblets) && p.telemetry && Array.isArray(p.items))) return null;
     if (![saved.round,saved.games,saved.completedTurns,saved.chest,saved.cache].every(Number.isInteger) || saved.round<1 || saved.round>50 || saved.games<0 || !validIndex(saved.chest,nodeCount) || saved.cache < -1 || saved.cache>=nodeCount) return null;

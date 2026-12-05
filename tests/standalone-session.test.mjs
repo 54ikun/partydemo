@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 import * as turns from '../src/domain/board-turns.mjs';
+import * as lobbyRules from '../src/domain/lobby-rules.mjs';
 
 test('核心落格事件只消费一次表现反馈，宝箱抑制底格，复活陷阱仍提示原机关；blocked每会话只提示一次', () => {
   const source = readFileSync(new URL('../src/game/boardController.ts', import.meta.url), 'utf8');
@@ -58,7 +59,7 @@ test('单机存档保存读取死神、掉落和补给状态，拒绝畸形扩�
   const exports = {}, storage = new Map();
   vm.runInNewContext(compiled, { exports, localStorage: { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k) ?? null },
     require: name => name.includes('lobby-rules') ? { normalizeRules: r => r, cleanName: n => n, normalizeLook: l => l } : name.includes('boardMaps') ? { getMapNodeCount: () => 71 } : name.includes('board-rewards') ? { LANDING_RULES: { bloodTideRounds: 2, wormRounds: 1 } } : {} });
-  const saved = { match: { rules: { maxPlayers: 2, map: 'pirate' }, seats: [{slot:0,self:true,bot:false,name:'a',look:{},difficulty:2},{slot:1,self:false,bot:true,name:'b',look:{},difficulty:2}] },
+  const saved = { match: { rules: { maxPlayers: 8, map: 'pirate' }, seats: [{slot:2,self:true,bot:false,name:'a',look:{},difficulty:2},{slot:7,self:false,bot:true,name:'b',look:{},difficulty:2}] },
     players: [0,1].map(id => ({id,nodeId:0,hp:30,keys:35,goblets:0,telemetry:{},items:[]})), order:[0,1], round:1, games:0, completedTurns:2,chest:2,cache:-1,bloodTideTurns:0,wormTurns:0,
     reaperClaims:[[9,{ownerId:0,mode:'hp'}]],droppedKeys:[{ownerId:1,nodeId:4,amount:8}],cacheRespawn:2 };
   exports.saveCheckpoint(saved);
@@ -67,6 +68,44 @@ test('单机存档保存读取死神、掉落和补给状态，拒绝畸形扩�
   exports.saveCheckpoint({...saved,reaperClaims:[[9,{ownerId:99,mode:'hp'}]]}); assert.equal(exports.readCheckpoint(),null);
   delete saved.reaperClaims; delete saved.droppedKeys; delete saved.cacheRespawn;
   exports.saveCheckpoint(saved); assert.ok(exports.readCheckpoint());
+});
+
+test('两人开局大厅：单机真人加AI稀疏席位，联机C1/C2按钮不要求满员且拒绝离线和站立', () => {
+  const source = readFileSync(new URL('../src/game/partyLobby.ts', import.meta.url), 'utf8').replaceAll("import.meta.env.VITE_ENABLE_CRAFT_ONLINE", 'undefined');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, structuredClone, require: name => name.includes('lobby-rules') ? lobbyRules : {} });
+  let match;
+  const lobby = new exports.PartyLobby({}, {}, value => { match = value; }, () => {});
+  lobby.enterLocal();
+  assert.equal(lobby.canStart,false);
+  lobby.addBot(7);
+  assert.equal(lobby.canStart,true);
+  lobby.action('start');
+  assert.equal(match.rules.maxPlayers,8);
+  assert.deepEqual(Array.from(match.seats, p=>p.slot),[0,7]);
+  assert.equal(match.seats[1].bot,true);
+  const controllerSource = readFileSync(new URL('../src/game/boardController.ts', import.meta.url), 'utf8');
+  const controllerExports = {};
+  vm.runInNewContext(ts.transpileModule(controllerSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports:controllerExports, require:name => name === 'three' ? {MathUtils:{degToRad:n=>n*Math.PI/180}} : name.includes('lobby-rules') ? lobbyRules : name === './config' ? {GAME_CONFIG:{maxHp:30,startKeys:35},NORMAL_ITEM_POOL:['health_kit']} : {},
+  });
+  const controller = Object.create(controllerExports.BoardController.prototype);
+  Object.assign(controller,{lobbyMatch:match,aiDifficulty:new Map(),customPlayerColors:new Map(),graph:{startNode:{id:0}}});
+  controller.resetRoster();
+  assert.deepEqual(Array.from(controller.players,p=>p.id),[0,1]);
+  assert.deepEqual(Array.from(controller.players,p=>p.isHuman),[true,false]);
+  assert.equal(controller.players[1].partyLook.color,7);
+  lobby.room = {isHost:true,phase:'lobby',rules:match.rules,players:match.seats.map(p=>({...p,bot:false}))};
+  assert.equal(lobby.canBoardTrial,true);
+  assert.equal(lobby.canStart,false);
+  lobby.room.isHost=false; assert.equal(lobby.canBoardTrial,false);
+  lobby.room.isHost=true;
+  lobby.room.players[1].online=false; assert.equal(lobby.canBoardTrial,false);
+  lobby.room.players[1].online=true;
+  lobby.room.players.push({...lobby.room.players[1],slot:-1}); assert.equal(lobby.canBoardTrial,false);
+  lobby.room.players.pop();
+  lobby.room.preparation={generation:1}; assert.equal(lobby.canBoardTrial,false);
 });
 
 test('实际GameSession复用核心且动画确认不重复扣费；本地AI席位与整轮屏障', () => {
