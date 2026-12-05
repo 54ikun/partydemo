@@ -12,6 +12,24 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
   mixer.update(0);
   root.updateMatrixWorld(true);
 
+  // Capture the balanced standing pose before sampling the original lower body.
+  bakeJumpArms(root, clip, time);
+  // Keep the trunk facing the dice rather than twisting into the old one-handed hit.
+  for (const [joint, lean] of [['Hips', 4], ['Spine', 5], ['Spine1', 3], ['Spine2', 2], ['Neck', -4], ['Head', -3]] as const) {
+    const bone = root.getObjectByName(`mixamorig${joint}`);
+    const track = clip.tracks.find(t => t.name === `mixamorig${joint}.quaternion`);
+    if (!bone?.parent || !track) continue;
+    const axis = new Vector3(1, 0, 0).applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
+    const pitch = new Quaternion();
+    track.times = time;
+    track.values = new Float32Array(time.length * 4);
+    for (const [i, t] of time.entries()) {
+      const crouch = smooth(t, 0, .28) * (1 - smooth(t, .28, .51));
+      const landing = smooth(t, .7, .84) * (1 - smooth(t, .84, 1.04));
+      pitch.setFromAxisAngle(axis, MathUtils.degToRad(lean * (crouch + landing))).multiply(bone.quaternion).toArray(track.values, i * 4);
+    }
+  }
+
   const legs = ['Left', 'Right'].flatMap(side => {
     const [thigh, calf, foot, toe] = ['UpLeg', 'Leg', 'Foot', 'ToeBase'].map(name => root.getObjectByName(`mixamorig${side}${name}`));
     if (!thigh?.parent || !calf || !foot || !toe) return [];
@@ -33,7 +51,7 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
   idleAction.stop();
   if (legs.length !== 2) return source;
 
-  const action = mixer.clipAction(source).setLoop(LoopOnce, 1);
+  const action = mixer.clipAction(clip).setLoop(LoopOnce, 1);
   action.clampWhenFinished = true;
   action.play();
 
@@ -75,34 +93,33 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
       track.values = rotations[index][i];
     });
   }
-  for (const track of clip.tracks) {
-    if (!/^mixamorig(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)\.quaternion$/.test(track.name)) continue;
-    if (track.times.length !== time.length) continue;
-    softenArmSwing(track.times, track.values);
-  }
-  balanceDiceArms(clip);
   return clip;
 }
 
-// Transfer part of the striking arm's swing to the supporting arm. Compare
-// rotations to each arm's own first pose so their asymmetric rests stay intact.
-function balanceDiceArms(clip: AnimationClip): void {
-  const right = new Quaternion(), left = new Quaternion(), delta = new Quaternion();
-  for (const [joint, reach] of [['Shoulder', .50], ['Arm', .72], ['ForeArm', .82], ['Hand', .72]] as const) {
-    const track = (side: string) => clip.tracks.find(t => t.name === `mixamorig${side}${joint}.quaternion`);
-    const r = track('Right'), l = track('Left');
-    if (!r || !l || r.times.length < 2 || r.times.length !== l.times.length) continue;
-    const rightStart = new Quaternion().fromArray(r.values).normalize();
-    const leftStart = new Quaternion().fromArray(l.values).normalize();
-    const inverseStart = rightStart.clone().invert();
-    for (let i = 0; i < r.values.length; i += 4) {
-      right.fromArray(r.values, i).normalize();
-      left.fromArray(l.values, i).normalize();
-      delta.copy(right).multiply(inverseStart);
-      // Reflect the relative swing across the rig's sagittal (YZ) plane.
-      delta.set(delta.x, -delta.y, -delta.z, delta.w).multiply(leftStart);
-      right.slerp(rightStart, 1 - reach).toArray(r.values, i);
-      left.slerp(delta, .42).toArray(l.values, i);
+// Angles are in the character's sagittal plane. Both arms follow the same
+// countermovement; the forearms bend a little later than the shoulders.
+function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array): void {
+  const pitchAxis = new Vector3(1, 0, 0);
+  const delta = new Quaternion();
+  for (const side of ['Left', 'Right']) {
+    for (const joint of ['Shoulder', 'Arm', 'ForeArm', 'Hand']) {
+      const bone = root.getObjectByName(`mixamorig${side}${joint}`);
+      const track = clip.tracks.find(t => t.name === `${bone?.name}.quaternion`);
+      if (!bone?.parent || !track) continue;
+      const rest = bone.quaternion.clone();
+      // Express one anatomical axis in each joint's own parent coordinates.
+      const axis = pitchAxis.clone().applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
+      track.times = times;
+      track.values = new Float32Array(times.length * 4);
+      for (const [i, t] of times.entries()) {
+        const backswing = smooth(t, 0, .27) * (1 - smooth(t, .27, .49));
+        const lift = smooth(t, .29, .55) * (1 - smooth(t, .64, .88));
+        const bend = smooth(t, .34, .58) * (1 - smooth(t, .67, .93));
+        const settle = smooth(t, .73, .85) * (1 - smooth(t, .85, 1.04));
+        const degrees = joint === 'Arm' ? 24 * backswing - 54 * lift + 9 * settle
+          : joint === 'ForeArm' ? -25 * bend - 9 * settle : 0;
+        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees)).multiply(rest).toArray(track.values, i * 4);
+      }
     }
   }
 }
@@ -132,30 +149,4 @@ function pointBone(bone: Object3D, from: Vector3, to: Vector3): void {
   const parent = bone.parent!.getWorldQuaternion(new Quaternion());
   const swing = new Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
   bone.quaternion.premultiply(parent.clone().invert().multiply(swing).multiply(parent)).normalize();
-}
-
-function softenArmSwing(times: Float32Array, values: Float32Array): void {
-  const raw = values.slice();
-  const weights = [9, 8, 7, 6, 5, 4, 3, 2, 1];
-  const center = new Quaternion();
-  const neighbor = new Quaternion();
-  const average = new Quaternion();
-  for (const [i, t] of times.entries()) {
-    const takeoff = smooth(t, .285, .35) * (1 - smooth(t, .47, .55));
-    const landing = smooth(t, .72, .79) * (1 - smooth(t, .97, 1.055));
-    const strength = Math.max(takeoff, landing);
-    if (strength === 0) continue;
-    center.fromArray(raw, i * 4);
-    average.set(0, 0, 0, 0);
-    for (let offset = 1 - weights.length; offset < weights.length; offset++) {
-      const j = MathUtils.clamp(i + offset, 0, times.length - 1);
-      neighbor.fromArray(raw, j * 4);
-      const weight = weights[Math.abs(offset)] * (center.dot(neighbor) < 0 ? -1 : 1);
-      average.x += neighbor.x * weight;
-      average.y += neighbor.y * weight;
-      average.z += neighbor.z * weight;
-      average.w += neighbor.w * weight;
-    }
-    center.slerp(average.normalize(), strength).normalize().toArray(values, i * 4);
-  }
 }
