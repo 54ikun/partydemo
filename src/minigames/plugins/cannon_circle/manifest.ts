@@ -5,7 +5,7 @@ export default defineManifest({
   name: '加农炮圈',
   icon: '💣',
   goal: '绕开四周加农炮发射的炮弹。',
-  hint: 'WASD/方向键躲避炮弹 · Space 跳跃翻越',
+  hint: 'WASD/方向键躲避炮弹 · Space 跳跃，空中再按一次可二段跳',
   scoring: 'survival',
   durationSec: 14,
   order: 10,

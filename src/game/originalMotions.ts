@@ -36,7 +36,7 @@ async function readMotions(): Promise<MotionLibrary> {
   if (!response.ok) throw new Error(`Character motion request failed (${response.status})`);
   const data = await response.json() as Record<MotionName, MotionData>;
 
-  function makeClip(key: MotionName, rate = 1, usePhysicsHeight = false): AnimationClip {
+  function makeClip(key: MotionName, rate = 1): AnimationClip {
     const motion = data[key];
     const duration = motion.duration / rate;
     const times = Array.from({ length: motion.frames + 1 }, (_, index) => duration * index / motion.frames);
@@ -44,14 +44,7 @@ async function readMotions(): Promise<MotionLibrary> {
       if (name.endsWith('.quaternion')) {
         return new QuaternionKeyframeTrack(name, source.length === 4 ? [0] : times, source);
       }
-      let positions = source;
-      if (usePhysicsHeight && name === 'mixamorigHips.position' && source.length > 3) {
-        // The airborne collision body already supplies the jump height.
-        positions = source.slice();
-        const baseY = source[1];
-        for (let i = 1; i < positions.length; i += 3) positions[i] = Math.min(positions[i], baseY);
-      }
-      return new VectorKeyframeTrack(name, positions.length === 3 ? [0] : times, positions);
+      return new VectorKeyframeTrack(name, source.length === 3 ? [0] : times, source);
     });
     return new AnimationClip(motion.name, duration, tracks);
   }
@@ -59,7 +52,7 @@ async function readMotions(): Promise<MotionLibrary> {
   const actions: MotionLibrary['actions'] = {
     diceJump: makeClip('diceJump', DICE_JUMP_RATE),
     run: makeClip('run', 1.3),
-    jump: makeClip('minigameJump', 1.25, true),
+    jump: makeClip('minigameJump', 1.25),
     fall: makeClip('fall'),
     victory: makeClip('victory'),
   };
@@ -67,7 +60,7 @@ async function readMotions(): Promise<MotionLibrary> {
   if (!diceImpact) throw new Error('DiceJump is missing PlayerJumpPeek');
   return {
     actions,
-    preview: [actions.diceJump, actions.run, makeClip('minigameJump', 1.25), makeClip('hold'), makeClip('fire', 1.5)],
+    preview: [actions.diceJump, actions.run, actions.jump, makeClip('hold'), makeClip('fire', 1.5)],
     diceImpact: diceImpact[1] / DICE_JUMP_RATE,
   };
 }

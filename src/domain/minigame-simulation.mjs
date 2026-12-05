@@ -2,6 +2,11 @@ import { rankMinigame } from './minigame-ranking.mjs';
 
 export const MINIGAME_STEP = 1 / 60;
 export const MINIGAME_IDS = ['cannon_circle', 'breaking_blocks'];
+// CharacterMover prefab values (resources.assets); arena shape remains game-specific.
+const jumpProfiles = {
+  cannon_circle: { speed: 26, gravity: 90, maxJumps: 2, leeway: 0.3, run: 18, groundAccel: 3000, airAccel: 3000, airBrake: 3000 }, // BulletDodgePlayer #10832
+  breaking_blocks: { speed: 13, gravity: 35, maxJumps: 1, leeway: 10, run: 6, groundAccel: 40.5, airAccel: 12.75, airBrake: 0 }, // VoxelTowerPlayer #11452
+};
 export function seededRandom(seed) {
   let state = seed >>> 0;
   return () => {
@@ -26,13 +31,13 @@ export function createMinigame({ id, players, durationSec = 14 }) {
     players: players.map((p, slot) => {
       const angle = slot / players.length * Math.PI * 2 + Math.PI / 4;
       const x = Math.cos(angle) * 3.05, z = Math.sin(angle) * 3.05;
-      return { id: p.id, ai: !!p.ai, x, y: 0, z, vx: 0, vy: 0, vz: 0, alive: true, eliminatedAt: -1, jumpCooldown: 0, aiTimer: 0.25 + slot * 0.12, aiTargetX: x, aiTargetZ: z };
+      return { id: p.id, ai: !!p.ai, x, y: 0, z, vx: 0, vy: 0, vz: 0, alive: true, eliminatedAt: -1,
+        grounded: true, lastGroundedTick: 0, jumpsUsed: 0, jumpSerial: 0, primaryHeld: false,
+        aiTimer: 0.25 + slot * 0.12, aiTargetX: x, aiTargetZ: z };
     }), balls: [], blocks: Array.from({ length: 25 }, (_, i) => ({ gx: Math.floor(i / 5), gz: i % 5, x: Math.floor(i / 5) * 2.25 - 4.5, z: i % 5 * 2.25 - 4.5, state: 'solid', timer: 0 })) };
 }
 const under = (s, x, z) => s.blocks.find(b => Math.abs(x - b.x) <= 1.08 && Math.abs(z - b.z) <= 1.08);
-const canJump = p => p.y <= 0.05 && p.jumpCooldown <= 0;
-function jump(p, velocity = 8.4, cooldown = 0.35) { p.vy = velocity; p.jumpCooldown = cooldown; }
-export function stepMinigame(s, inputs = new Map(), random = Math.random) {
+export function stepMinigame(s, inputs = new Map(), random = Math.random, jumpPresses) {
   if (s.ended) return false;
   const dt = MINIGAME_STEP;
   s.elapsed = ++s.tick * dt;
@@ -73,10 +78,12 @@ export function stepMinigame(s, inputs = new Map(), random = Math.random) {
       p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt;
       continue;
     }
-    p.jumpCooldown = Math.max(0, p.jumpCooldown - dt);
+    const profile = jumpProfiles[s.id];
+    p.vy -= profile.gravity * dt;
     const input = inputs.get(p.id) ?? idle;
-    let mx = input.moveX * 5.4, mz = input.moveZ * 5.4;
-    if (!p.ai && input.primary && canJump(p)) jump(p);
+    let pressed = jumpPresses ? jumpPresses.has(p.id) : input.primary && !p.primaryHeld;
+    p.primaryHeld = input.primary;
+    let mx = input.moveX * profile.run, mz = input.moveZ * profile.run;
     if (p.ai) {
       mx = 0; mz = 0;
       if (s.id === 'cannon_circle') {
@@ -86,7 +93,7 @@ export function stepMinigame(s, inputs = new Map(), random = Math.random) {
           if (d < 3.6 && d > 0.01) {
             const push = (3.6 - d) * 2.2;
             dx += x / d * push - b.vz / 8 * 1.4; dz += z / d * push + b.vx / 8 * 1.4;
-            if (d < 1.55 && canJump(p) && random() < 0.14) jump(p, 8.2, 0.55);
+            if (d < 1.55 && p.grounded && random() < 0.14) pressed = true;
           }
         }
         const d = Math.hypot(dx, dz);
@@ -103,16 +110,25 @@ export function stepMinigame(s, inputs = new Map(), random = Math.random) {
         if (d > 0.25) { mx = dx / d * 5.4 * 0.88; mz = dz / d * 5.4 * 0.88; }
       }
     }
-    p.vx = mx; p.vz = mz;
-    p.x += mx * dt; p.z += mz * dt;
+    if (pressed && (p.grounded || (p.jumpsUsed === 0 && (s.tick - p.lastGroundedTick) * dt < profile.leeway)
+      || (p.jumpsUsed > 0 && p.jumpsUsed < profile.maxJumps))) {
+      p.vy = profile.speed; p.jumpsUsed++; p.jumpSerial++;
+    }
+    const dx = mx - p.vx, dz = mz - p.vz, difference = Math.hypot(dx, dz);
+    if (difference > 0) {
+      const fraction = target => Math.min(1, dt * (p.grounded ? profile.groundAccel : target === 0 ? profile.airBrake : profile.airAccel) / difference);
+      p.vx += dx * fraction(mx); p.vz += dz * fraction(mz);
+    }
+    p.x += p.vx * dt; p.z += p.vz * dt;
     if (s.id === 'cannon_circle') {
       const radius = Math.hypot(p.x, p.z);
       if (radius > 5.75) { p.x *= 5.75 / radius; p.z *= 5.75 / radius; }
     } else { p.x = Math.max(-5.6, Math.min(5.6, p.x)); p.z = Math.max(-5.6, Math.min(5.6, p.z)); }
-    p.vy -= 22 * dt; p.y += p.vy * dt;
+    p.y += p.vy * dt;
     const support = under(s, p.x, p.z);
     const floor = s.id === 'cannon_circle' || support && support.state !== 'fallen';
-    if (floor && p.y <= 0 && p.vy <= 0) { p.y = 0; p.vy = 0; }
+    p.grounded = Boolean(floor && p.y <= 0 && p.vy <= 0);
+    if (p.grounded) { p.y = 0; p.vy = 0; p.jumpsUsed = 0; p.lastGroundedTick = s.tick; }
     const hit = s.id === 'cannon_circle' && p.y < 0.95 ? s.balls.find(b => Math.hypot(p.x - b.x, p.z - b.z) < 0.78) : null;
     if (hit || p.y < -2.2) {
       p.alive = false; p.eliminatedAt = s.elapsed;

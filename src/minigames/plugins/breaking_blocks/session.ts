@@ -32,7 +32,7 @@ export default defineSession((ctx) => {
       for (const r of runners) {
         const p = state.players.find(p => p.id === r.player.id)!;
         Object.assign(r, p);
-        syncRunnerRig(r, p.vx, p.vz, time, locomotion(r, p.vx, p.vz, p.y < 0), ctx.authority ? 1 - Math.exp(-20 * dt) : 1);
+        syncRunnerRig(r, p.vx, p.vz, time, locomotion(r, p.vx, p.vz, -10), ctx.authority ? 1 - Math.exp(-20 * dt) : 1, .25);
         if (!p.alive) r.rig.root.rotation.z += 4 * dt;
       }
     },

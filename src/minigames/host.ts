@@ -196,7 +196,7 @@ export class MinigameHost {
       this.inputBudget += step;
       if (this.inputBudget >= 0.1) {
         this.inputBudget %= 0.1;
-        this.networkOptions.sendInput?.(this.input.read());
+        this.networkOptions.sendInput?.(this.input.read(true));
       }
       this.session?.update(step, totalTime, new Map());
       return;
@@ -204,7 +204,7 @@ export class MinigameHost {
     this.elapsed += step;
     if (this.session && !this.finishRequested) {
       this.intents.clear();
-      const local = this.input.read();
+      const local = this.input.read(this.manifest.id === 'cannon_circle' || this.manifest.id === 'breaking_blocks');
       for (const p of this.players) if (p.control === 'local') this.intents.set(p.id, local);
       try {
         this.session.update(step, totalTime, this.intents);

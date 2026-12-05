@@ -5,7 +5,6 @@ import rawAssets from '../../configs/assets.json';
 import runtimeMeta from '../../game-runtime.json';
 import { resolveAssetUrl } from '../../vendor/lightgame/tools/assets.mjs';
 import { loadModel } from '../infrastructure/assets/loadModel';
-import { refineDiceJump } from './diceJumpAnimation';
 import { DICE_JUMP_BLEND, loadOriginalMotions, type CharacterMotion } from './originalMotions';
 import { synthesizeHumanoidIdleAndWalk } from './skeletonAnimations';
 import { sound } from './sound';
@@ -44,7 +43,7 @@ export const CHARACTER_COLOR_SWATCHES: CharacterColorSwatch[] = [
 interface GlbAttachmentHandle {
   readonly ready: Promise<void>;
   readonly diceJumpExitTime: number;
-  update(dt: number, state: CharacterMotion, walkRate?: number): 'diceImpact' | undefined;
+  update(dt: number, state: CharacterMotion, walkRate?: number, restartJump?: boolean, fallBlend?: number): 'diceImpact' | undefined;
   setTintColor(colorNum: number | null): void;
   dispose(): void;
 }
@@ -77,7 +76,6 @@ const cdnBaseUrl =
 
 let activeRenderer: THREE.WebGLRenderer | null = null;
 const gltfPromiseCache = new Map<string, Promise<GLTF>>();
-const diceJumpClips = new WeakMap<THREE.Object3D, THREE.AnimationClip>();
 let characterColorTintEnabled = true;
 
 export function bindAssetRenderer(renderer: THREE.WebGLRenderer): void {
@@ -229,18 +227,13 @@ async function prepareCharacter(model: OriginalCharacterId) {
     throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型缺少可用的角色骨骼`);
   }
   const { idle, walk } = synthesizeHumanoidIdleAndWalk(cloned, .61);
-  let diceJump = diceJumpClips.get(source.scene);
-  if (!diceJump) {
-    diceJump = refineDiceJump(cloned, idle, motions.actions.diceJump);
-    diceJumpClips.set(source.scene, diceJump);
-  }
   normalizeModelToHeight(cloned, CHARACTER_HEIGHT);
   return {
     ...prepared,
     motions: {
       ...motions,
-      actions: { idle, walk, ...motions.actions, diceJump },
-      preview: [idle, walk, ...motions.preview.map(clip => clip === motions.actions.diceJump ? diceJump : clip)],
+      actions: { idle, walk, ...motions.actions },
+      preview: [idle, walk, ...motions.preview],
       footsteps: [walk.duration / 8, walk.duration * 5 / 8],
     },
   };
@@ -345,13 +338,14 @@ export function attachCharacterGlb(
     get diceJumpExitTime() {
       return (animation?.actions.diceJump.getClip().duration ?? 0) * DICE_JUMP_BLEND.idleExitPhase;
     },
-    update(dt, state, walkRate = 1) {
+    update(dt, state, walkRate = 1, restartJump = false, fallBlend = .15) {
       if (!animation) {
         currentState = state;
         return;
       }
       const action = animation.actions[state];
       const previous = animation.actions[currentState];
+      if (restartJump && currentState === 'jump' && state === 'jump') action.reset().setEffectiveWeight(1).play();
       if (currentState !== state) {
         if (diceBlend) {
           diceBlend.outgoing.stop();
@@ -365,7 +359,8 @@ export function attachCharacterGlb(
           previous.setEffectiveWeight(1);
           action.reset().setEffectiveWeight(0).play();
         } else {
-          const duration = state === 'walk' || stoppingWalk ? .16 : .14;
+          const duration = state === 'jump' ? .10 : currentState === 'jump' ? (state === 'fall' ? fallBlend : .20)
+            : currentState === 'fall' ? .10 : state === 'walk' || stoppingWalk ? .16 : .14;
           action.reset().setEffectiveWeight(1).crossFadeFrom(previous, duration, false).play();
         }
       }

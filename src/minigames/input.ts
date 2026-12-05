@@ -26,11 +26,13 @@ export class LocalMinigameInput {
   private captured = new Set<string>(Object.keys(MOVE_KEYS));
   private readonly keysDown = new Set<string>();
   private readonly touchControls = new Set<MinigameTouchControl>();
+  private primaryPresses = 0;
 
   private readonly keyDownHandler = (e: KeyboardEvent) => {
     if (!this.active || e.defaultPrevented || hasControlFocus(e.target) || hasControlFocus(document.activeElement)) return;
     if (!this.captured.has(e.code)) return;
     e.preventDefault();
+    if (!e.repeat && ACTION_KEYS.primary.includes(e.code) && !this.keysDown.has(e.code)) this.primaryPresses = Math.min(2, this.primaryPresses + 1);
     this.keysDown.add(e.code);
   };
   private readonly keyUpHandler = (e: KeyboardEvent) => {
@@ -40,6 +42,7 @@ export class LocalMinigameInput {
     if (hasControlFocus(e.target)) this.release();
   };
   public readonly release = () => {
+    this.primaryPresses = 0;
     this.keysDown.clear();
     this.touchControls.clear();
   };
@@ -59,11 +62,12 @@ export class LocalMinigameInput {
   }
 
   public setTouchControl(control: MinigameTouchControl, held: boolean): void {
+    if (control === 'primary' && held && this.active && !this.touchControls.has(control)) this.primaryPresses = Math.min(2, this.primaryPresses + 1);
     if (held && this.active) this.touchControls.add(control);
     else this.touchControls.delete(control);
   }
 
-  public read(): MinigameIntent {
+  public read(jumpOnPress = false): MinigameIntent {
     let x = 0;
     let z = 0;
     for (const code of this.keysDown) {
@@ -79,7 +83,9 @@ export class LocalMinigameInput {
     const len = Math.hypot(x, z) || 1;
     const held = (action: MinigameAction) =>
       this.touchControls.has(action) || ACTION_KEYS[action].some((code) => this.keysDown.has(code));
-    return { moveX: x / len, moveZ: z / len, primary: held('primary'), secondary: held('secondary') };
+    const primary = jumpOnPress ? this.primaryPresses > 0 : held('primary');
+    if (jumpOnPress && primary) this.primaryPresses--;
+    return { moveX: x / len, moveZ: z / len, primary, secondary: held('secondary') };
   }
 
   public dispose(): void {

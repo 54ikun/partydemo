@@ -7,18 +7,20 @@ import { continueNetworkRound } from './board-turns.mjs';
 export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }) {
   let current = null, simulationRandom, lastTime = 0, accumulator = 0;
   const inputs = new Map(), received = new Map();
+  const jumpPresses = new Set();
   let serial = 0;
   const introMs = rules.introMs ?? 3000, resultMs = rules.resultMs ?? 5000;
-  const clear = id => { inputs.delete(id); received.delete(id); };
+  const clear = id => { inputs.delete(id); received.delete(id); jumpPresses.delete(current?.ids.indexOf(id)); };
   return {
     clear,
-    reset() { current = null; inputs.clear(); received.clear(); },
+    reset() { current = null; inputs.clear(); received.clear(); jumpPresses.clear(); },
     get state() { return current; },
     begin(board, roster) {
       const seed = Math.floor(random() * 2 ** 32);
       const ids = Object.values(roster).filter(p => p.slot >= 0).sort((a,b) => a.slot-b.slot).map(p => p.sessionId);
       const id = MINIGAME_IDS[(board.round - 2) % MINIGAME_IDS.length];
       inputs.clear(); received.clear(); simulationRandom = seededRandom(seed);
+      jumpPresses.clear();
       current = { generation: `${board.generation}:${++serial}`, phase: 'loading', deadline: now() + loadingMs, seed,
         ready: Object.fromEntries(ids.map(id => [id, false])), ids,
         simulation: createMinigame({ id, players: ids.map((_, id) => ({ id })), durationSec: rules.durationSec ?? 14 }), rewards: [] };
@@ -38,6 +40,7 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
       if (type !== 'minigame_input' || current.phase !== 'playing') return fail('INVALID_MINIGAME_PHASE');
       if (Object.keys(payload).length !== 3 || !validIntent(payload.intent) || !Number.isInteger(payload.tick) || payload.tick < current.simulation.tick - 30 || payload.tick > current.simulation.tick + 6) return fail('INVALID_MINIGAME_INPUT');
       if (received.has(id) && now() - received.get(id) < 60) return fail('MINIGAME_INPUT_RATE');
+      if (payload.intent.primary) jumpPresses.add(current.ids.indexOf(id));
       inputs.set(id, { ...payload.intent }); received.set(id, now());
       return { ok: true };
     },
@@ -61,7 +64,8 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
         const intents = new Map([...inputs].map(([id, value]) => [current.ids.indexOf(id), value]));
         let changed = false;
         while (accumulator + 1e-7 >= 1000 / 60 && !current.simulation.ended) {
-          stepMinigame(current.simulation, intents, simulationRandom); accumulator -= 1000 / 60; changed = true;
+          stepMinigame(current.simulation, intents, simulationRandom, jumpPresses); jumpPresses.clear();
+          accumulator -= 1000 / 60; changed = true;
         }
         if (current.simulation.ended) {
           current.phase = 'result'; current.deadline = time + resultMs;

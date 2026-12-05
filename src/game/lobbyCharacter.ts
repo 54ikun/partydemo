@@ -11,7 +11,7 @@ export interface CharacterRig {
   setHighlight(active: boolean): void;
   setCharacterColor(color: number, tintEnabled: boolean): void;
   readonly diceJumpExitTime: number;
-  updateMotion(time: number, state: CharacterMotion, hitFlash?: number, walkRate?: number): 'diceImpact' | undefined;
+  updateMotion(time: number, state: CharacterMotion, hitFlash?: number, walkRate?: number, restartJump?: boolean, fallBlend?: number): 'diceImpact' | undefined;
   dispose(): void;
 }
 
@@ -90,13 +90,13 @@ export function createLobbyCharacter(color: number, look: PartyLook): CharacterR
     setCharacterColor(nextColor, tintEnabled) {
       glb.setTintColor(tintEnabled ? nextColor : null);
     },
-    updateMotion(time, state, flash = 0, walkRate = 1) {
+    updateMotion(time, state, flash = 0, walkRate = 1, restartJump = false, fallBlend = .15) {
       const dt = lastTime === undefined ? .016 : THREE.MathUtils.clamp(time - lastTime, .001, .05);
       lastTime = time;
       bodyPivot.rotation.x = -flash * .26;
       const moving = state === 'walk' || state === 'run';
       cape.rotation.x = Math.sin(time * 5) * .04 + (moving ? .12 : 0);
-      return glb.update(dt, state, walkRate);
+      return glb.update(dt, state, walkRate, restartJump, fallBlend);
     },
     dispose() {
       accessories.add(hatAnchor, capeAnchor);
