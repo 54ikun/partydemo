@@ -109,24 +109,43 @@ function bakeJumpArms(root: Object3D, clip: AnimationClip, times: Float32Array):
       const track = clip.tracks.find(t => t.name === `${bone?.name}.quaternion`);
       if (!bone?.parent || !track) continue;
       const rest = bone.quaternion.clone();
-      const amplitude = leading ? 1 : joint === 'ForeArm' ? .55 : .30;
       // Express one anatomical axis in each joint's own parent coordinates.
-      const axis = pitchAxis.clone().applyQuaternion(bone.parent.getWorldQuaternion(new Quaternion()).invert());
+      const parentInverse = bone.parent.getWorldQuaternion(new Quaternion()).invert();
+      const axis = pitchAxis.clone().applyQuaternion(parentInverse);
+      const outwardAxis = new Vector3(0, 0, 1).applyQuaternion(parentInverse);
+      const outward = new Quaternion();
       track.times = times;
       track.values = new Float32Array(times.length * 4);
       for (const [i, t] of times.entries()) {
+        if (!leading) {
+          // Jump-and-reach: both arms help launch, then the free arm reverses
+          // while the other hand is still reaching (Harman et al., 1990).
+          const load = swing(t, 0, .245, .44);
+          const drive = swing(t, .235, .425, .65);
+          const sweep = swing(t, .425, .625, .84);
+          const cushion = swing(t, .69, .845, 1.06);
+          const pitch = joint === 'Arm' ? 22 * load - 37 * drive + 19 * sweep - 12 * cushion
+            : joint === 'ForeArm' ? -32 * swing(t, .265, .455, .655) - 17 * swing(t, .72, .87, 1.07)
+            : joint === 'Shoulder' ? 4 * load - 6 * drive + 3 * sweep
+            : 7 * swing(t, .255, .40, .52) - 8 * swing(t, .47, .62, .79) + 4 * cushion;
+          const open = joint === 'Arm' ? 12 * sweep + 7 * cushion : 0;
+          delta.setFromAxisAngle(axis, MathUtils.degToRad(pitch))
+            .premultiply(outward.setFromAxisAngle(outwardAxis, MathUtils.degToRad(open)))
+            .multiply(rest).toArray(track.values, i * 4);
+          continue;
+        }
         // Overlap the arcs so the wrists keep travelling as the upper arms reverse.
         // Ease the offset in after standing and out before blending to idle.
-        const beat = t + (leading ? .026 : -.026) * smooth(t, 0, .18) * (1 - smooth(t, .94, 1.10));
+        const beat = t + .026 * smooth(t, 0, .18) * (1 - smooth(t, .94, 1.10));
         const back = swing(beat, 0, .26, .47);
-        const reach = swing(beat, .24, .575, leading ? .89 : .95);
+        const reach = swing(beat, .24, .575, .89);
         const catchLanding = swing(beat, .73, .89, 1.09);
         const degrees = joint === 'Shoulder' ? 4 * back - 16 * swing(beat, .22, .55, .89)
           : joint === 'Arm' ? 28 * back - 112 * reach + 12 * catchLanding
           : joint === 'ForeArm' ? -29 * swing(beat, .30, .43, .58) - 12 * swing(beat, .45, .61, .80)
-            - (leading ? 14 : 24) * swing(beat, .68, .84, 1.04)
+            - 14 * swing(beat, .68, .84, 1.04)
           : 10 * swing(beat, .28, .42, .58) - 8 * swing(beat, .48, .62, .79) + 6 * catchLanding;
-        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees * amplitude)).multiply(rest).toArray(track.values, i * 4);
+        delta.setFromAxisAngle(axis, MathUtils.degToRad(degrees)).multiply(rest).toArray(track.values, i * 4);
       }
     }
   }
