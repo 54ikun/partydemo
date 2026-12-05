@@ -80,7 +80,31 @@ export function refineDiceJump(root: Object3D, idle: AnimationClip, source: Anim
     if (track.times.length !== time.length) continue;
     softenArmSwing(track.times, track.values);
   }
+  balanceDiceArms(clip);
   return clip;
+}
+
+// Transfer part of the striking arm's swing to the supporting arm. Compare
+// rotations to each arm's own first pose so their asymmetric rests stay intact.
+function balanceDiceArms(clip: AnimationClip): void {
+  const right = new Quaternion(), left = new Quaternion(), delta = new Quaternion();
+  for (const [joint, reach] of [['Shoulder', .50], ['Arm', .72], ['ForeArm', .82], ['Hand', .72]] as const) {
+    const track = (side: string) => clip.tracks.find(t => t.name === `mixamorig${side}${joint}.quaternion`);
+    const r = track('Right'), l = track('Left');
+    if (!r || !l || r.times.length < 2 || r.times.length !== l.times.length) continue;
+    const rightStart = new Quaternion().fromArray(r.values).normalize();
+    const leftStart = new Quaternion().fromArray(l.values).normalize();
+    const inverseStart = rightStart.clone().invert();
+    for (let i = 0; i < r.values.length; i += 4) {
+      right.fromArray(r.values, i).normalize();
+      left.fromArray(l.values, i).normalize();
+      delta.copy(right).multiply(inverseStart);
+      // Reflect the relative swing across the rig's sagittal (YZ) plane.
+      delta.set(delta.x, -delta.y, -delta.z, delta.w).multiply(leftStart);
+      right.slerp(rightStart, 1 - reach).toArray(r.values, i);
+      left.slerp(delta, .42).toArray(l.values, i);
+    }
+  }
 }
 
 function plantLeg(thigh: Object3D, calf: Object3D, foot: Object3D, ankle: Vector3, forward: Vector3, extensionMargin: number): void {
