@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { defineSession, type MinigameContext } from '../../sdk';
-import { locomotion, runnerPosition, spawnRunners, syncRunnerRig } from '../../kit/runner';
+import { runnerPosition, spawnRunners } from '../../kit/runner';
+import { runnerPresentation } from '../../kit/runnerPresentation';
 import { simulationDriver } from '../../kit/simulation';
 
 function buildArena(ctx: MinigameContext): THREE.Group[] {
@@ -86,6 +87,7 @@ export default defineSession((ctx) => {
   buildArena(ctx);
   const runners = spawnRunners(ctx);
   const simulate = simulationDriver(ctx, 'cannon_circle');
+  const presentRunner = runnerPresentation(Boolean(ctx.authority));
   const balls = new Map<number, THREE.Mesh>();
   const ballGeometry = new THREE.SphereGeometry(0.42, 16, 12);
   const ballMaterial = new THREE.MeshStandardMaterial({
@@ -113,8 +115,8 @@ export default defineSession((ctx) => {
       for (const r of runners) {
         const p = state.players.find(p => p.id === r.player.id)!;
         Object.assign(r, p);
-        syncRunnerRig(r, p.vx, p.vz, time, locomotion(r, p.vx, p.vz), ctx.authority ? 1 - Math.exp(-20 * dt) : 1);
-        if (!p.alive) r.rig.root.rotation.x += dt * 5;
+        const alive = presentRunner(r, state.tick, dt, time);
+        if (!alive) r.rig.root.rotation.x += dt * 5;
       }
     },
     getPlayerPosition: (playerId) => runnerPosition(runners, playerId),

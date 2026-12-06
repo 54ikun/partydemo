@@ -11,6 +11,7 @@ export interface CharacterRig {
   setHighlight(active: boolean): void;
   setCharacterColor(color: number, tintEnabled: boolean): void;
   readonly diceJumpExitTime: number;
+  /** walk/run share the 0.8s jog; walkRate is visible speed / 2.55, applied exactly once. */
   updateMotion(time: number, state: CharacterMotion, hitFlash?: number, walkRate?: number): 'diceImpact' | undefined;
   dispose(): void;
 }

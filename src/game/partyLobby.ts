@@ -55,9 +55,9 @@ export class PartyLobby {
   private get slots():PartySeat[] { return this.room?.players.filter(player=>player.slot>=0) ?? this.local; }
   private get currentRules():PartyRules { return this.room?.rules ?? this.rules; }
   private get host():boolean { return !this.room || this.room.isHost; }
-  private get canStart():boolean { return this.host && (!this.room || import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true') && (!this.room || this.room.phase === 'lobby') && roomCanStart(this.slots,this.currentRules); }
+  private get canStart():boolean { return this.room ? this.canBoardTrial : roomCanStart(this.slots,this.currentRules); }
   private get canBoardTrial():boolean { return Boolean(this.room?.isHost && this.currentRules.mode === 'board' && roomCanStart(this.slots,this.currentRules) && this.room.phase === 'lobby' && !this.room.preparation && this.room.players.every(p => p.slot >= 0 && !p.bot)); }
-  private get canAdd():boolean { return this.host && (this.room?.players.length ?? this.slots.length) < this.currentRules.maxPlayers - (!this.room && !this.local.some(p=>p.self) ? 1 : 0); }
+  private get canAdd():boolean { return !this.room && this.slots.length < this.currentRules.maxPlayers - (!this.room && !this.local.some(p=>p.self) ? 1 : 0); }
   private sit(slot:number):void {
     if (this.local.some(p=>p.self || p.slot===slot) || slot>=this.rules.maxPlayers) return;
     this.local.push({slot,bot:false,self:true,ready:false,online:true,difficulty:0,...this.profile});
@@ -123,7 +123,9 @@ export class PartyLobby {
   }
   private redraw():void { if(this.root) this.render(this.root,this.room); }
   private changeRules(raw:unknown):void {
+    if (!this.host) return;
     const next=normalizeRules(raw);
+    if (this.room) next.mode='board';
     if(this.slots.some(p=>p.slot>=next.maxPlayers)&&this.room) {this.status='请先清理超出新人数上限的槽位。';return;}
     if(this.room){this.online.sendLobby('lobby_rules',next);return;}
     this.local=this.local.filter(p=>!p.bot||p.slot<next.maxPlayers);
@@ -145,7 +147,7 @@ export class PartyLobby {
     }
     if(action==='leave-room') { this.modal=null;this.chatOpen=false; if(this.room)void this.online.leaveCurrentOrConflictRoom(); else this.home();return; }
     if(action==='sit') { if(this.room)this.online.sendLobby('lobby_sit',{slot:index}); else this.sit(index); }
-    if(action==='stand') {if(this.room)this.online.sendLobby('lobby_sit',{slot:-1});else this.local=this.local.filter(p=>!p.self);}
+    if(action==='stand'&&!this.room) this.local=this.local.filter(p=>!p.self);
     if(action==='ready'){if(this.room)this.online.sendToggleReady(); else if(seat?.self)seat.ready=!seat.ready;}
     if(action==='add'&&this.canAdd) {if(this.room)this.online.sendLobby('lobby_bot',{action:'add'});else this.addBot();}
     if(action==='remove'&&seat?.bot&&this.host){if(this.room)this.online.sendLobby('lobby_bot',{action:'remove',slot:index});else this.local=this.local.filter(p=>p.slot!==index);}
@@ -175,17 +177,12 @@ export class PartyLobby {
       }
       this.modal=null;this.draft=null;
     }
-    if(action==='rules'&&this.host)this.modal='rules';
-    if(action==='set-group'&&this.host){const group=RULE_GROUPS[arg as keyof typeof RULE_GROUPS];if(group)this.changeRules(group);this.modal=null;}
+    if(action==='rules'&&this.host&&!this.room)this.modal='rules';
+    if(action==='set-group'&&this.host&&!this.room){const group=RULE_GROUPS[arg as keyof typeof RULE_GROUPS];if(group)this.changeRules(group);this.modal=null;}
     if(action==='save')this.modal='save';
     if(action==='resume'&&!this.room){const saved=readCheckpoint();if(saved){this.modal=null;this.local=saved.match.seats.map(p=>({...p,look:{...p.look}}));this.rules={...saved.match.rules};this.launch(saved.match,saved);return;}}
     if(action==='close'){this.modal=null;this.draft=null;}
-    if(action==='board-trial'&&this.canBoardTrial)this.online.sendLobby('start_board_trial',{});
-    if(action==='board-turns'&&this.canBoardTrial)this.online.sendLobby('start_board_turns',{});
-    if(action==='board-items'&&this.canBoardTrial)this.online.sendLobby('start_board_items',{});
-    if(action==='board-match'&&this.canBoardTrial)this.online.sendLobby('start_board_match',{});
-    if(action==='board-minigames'&&this.canBoardTrial)this.online.sendLobby('start_board_minigames',{});
-    if(action==='start'&&this.canStart){if(this.room)this.online.sendStartMatch();else{this.launch({rules:{...this.rules},seats:structuredClone(this.local)});return;}}
+    if(action==='start'&&this.canStart){if(this.room)this.online.sendLobby('start_board_match',{});else{this.launch({rules:{...this.rules},seats:structuredClone(this.local)});return;}}
     if(action==='chat'&&this.room)this.chatOpen=!this.chatOpen;
     if(action==='send'&&this.room&&this.chatDraft.trim()){this.online.sendLobby('lobby_chat',{text:this.chatDraft.trim().slice(0,160)});this.chatDraft='';}
     if(action==='roll')this.online.sendRollDice();
@@ -215,7 +212,7 @@ export class PartyLobby {
       const closed=i>=rules.maxPlayers;
       if(!p)return `<article class="pl-card empty ${closed?'closed':''}"><div class="pl-card-index">${String(i+1).padStart(2,'0')}</div><div class="pl-empty-icon" aria-hidden="true">${closed?'—':'+'}</div><strong>空</strong>${!active?this.btn('sit','<kbd>A</kbd> 加入栏位',String(i),closed||this.slots.some(s=>s.self),'pl-card-btn'):''}</article>`;
       const attrs=`class="pl-card occupied ${p.self?'own':''}" style="--seat:${COLORS[p.look.color]}"`;
-      const controls=active?(this.room?.players.find(s=>s.slot===i)?.online ? '' : '<small>离线</small>'):p.self?`<div class="pl-card-actions">${this.btn('ready',p.ready?'✓ 已就绪':'就绪',String(i),false,p.ready?'pl-ready':'')}${this.btn('customize','定制',String(i))}${this.btn('stand','离开栏位',String(i))}</div>${this.btn('name','名称',String(i),false,'pl-name-link')}`:p.bot?`<div class="pl-difficulty">${this.btn('difficulty','‹',`${i}:-1`,!this.host)}<span>${difficulties[p.difficulty]}</span>${this.btn('difficulty','›',`${i}:1`,!this.host)}</div><div class="pl-card-actions">${this.btn('customize','定制',String(i),!this.host)}${this.btn('remove','移除机器人',String(i),!this.host)}</div>`:`<small class="pl-player-status">${!p.online?'离线':p.ready?'✓ 已就绪':'等待就绪'}</small>`;
+      const controls=active?(this.room?.players.find(s=>s.slot===i)?.online ? '' : '<small>离线</small>'):p.self?`<div class="pl-card-actions">${this.btn('ready',p.ready?'✓ 已就绪':'就绪',String(i),false,p.ready?'pl-ready':'')}${this.btn('customize','定制',String(i))}${!this.room?this.btn('stand','离开栏位',String(i)):''}</div>${this.btn('name','名称',String(i),false,'pl-name-link')}`:p.bot?`<div class="pl-difficulty">${this.btn('difficulty','‹',`${i}:-1`,!this.host)}<span>${difficulties[p.difficulty]}</span>${this.btn('difficulty','›',`${i}:1`,!this.host)}</div><div class="pl-card-actions">${this.btn('customize','定制',String(i),!this.host)}${this.btn('remove','移除机器人',String(i),!this.host)}</div>`:`<small class="pl-player-status">${!p.online?'离线':p.ready?'✓ 已就绪':'等待就绪'}</small>`;
       const stats=active?this.room?.players.find(s=>s.slot===i):null;
       return `<article ${attrs}><div class="pl-card-index">${String(i+1).padStart(2,'0')}</div><span class="pl-chip">${p.self?'你':p.bot?'AI':'玩家'}</span>${this.figure(p.look,this.backSeats.has(i)?'back':'front','pl-figure')}${this.btn('card-view',this.backSeats.has(i)?'看正面':'看背面',String(i),false,'pl-view-btn')}<strong title="${esc(p.name)}">${esc(p.name)}</strong>${stats?`<small>♥ ${stats.hp} · 🔑 ${stats.keys} · 🏆 ${stats.goblets}</small>${this.room?.isMyTurn&&!p.self&&this.room.phase==='playing'?this.btn('raid','轰击',String(i),false,'pl-raid'):''}`:controls}</article>`;
     }).join('');
@@ -224,13 +221,13 @@ export class PartyLobby {
     const map = maps[rules.map];
     const cover = this.room ? mapArt : `<img alt="${map.name}棋盘全景" src="${boardAssetUrl(rules.map, 'webp')}">`;
     const preview=rules.mode==='board'?`<div class="pl-map ${rules.map}">${cover}</div><h3>${map.name}</h3><p>${map.description}</p>`:`<div class="pl-mini-previews"><div><b>◉</b><small>${this.room?'抢先开炮':'加农炮圈'}</small></div><div><b>▦</b><small>${this.room?'抢开宝箱':'碎裂方块'}</small></div></div><h3>仅限迷你游戏</h3><p>跳过图板游戏，直接跳到迷你游戏。</p>`;
-    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',[['board','图板游戏'],['mini','仅限迷你游戏']],!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[['pirate',maps.pirate.name],['wreck',maps.wreck.name]],!this.host)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${this.btn('rules','游戏规则组','',!this.host)}</div>`;
+    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',this.room?[['board','图板游戏']]:[['board','图板游戏'],['mini','仅限迷你游戏']],Boolean(this.room)||!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[['pirate',maps.pirate.name],['wreck',maps.wreck.name]],!this.host)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${!this.room?this.btn('rules','游戏规则组','',!this.host):''}</div>`;
     const battle=this.room?`<h3>${this.room.phase==='finished'?'对局已结束':this.room.miniPhase?this.room.miniKind==='chest'?'抢开宝箱':'抢先开炮':'联机图板'}</h3><p>${esc(this.room.lastEvent)}</p><p>${this.room.phase==='finished'?`冠军：${esc(this.room.winnerName)}`:`第 ${this.room.round} / ${rules.mode==='mini'?rules.minigames:rules.rounds} ${rules.mode==='mini'?'局':'回合'}`}</p>${this.room.phase==='finished'?'':this.room.miniPhase?this.room.miniKind==='chest'?`<div class="pl-mini-grid">${Array.from({length:6},(_,i)=>this.btn('hit',i===this.room!.miniTarget?'✦ 宝箱':'◇ 宝箱',String(i),this.room!.miniPhase!=='fire'||this.room!.miniHit,i===this.room!.miniTarget?'pl-start':'')).join('')}</div>`:this.btn('hit','开炮！','',this.room.miniPhase!=='fire'||this.room.miniHit,'pl-start'):this.btn('roll','掷骰','',!this.room.isMyTurn,'pl-start')}`:'';
     const self=this.slots.find(p=>p.self);
     const invite = new URL(location.pathname, location.origin);
     if (this.room) invite.searchParams.set('room', this.room.lobbyRoomId);
     const inviteHtml = this.room ? `<div class="pl-meta"><span>定位码：<b id="room-code">${esc(this.room.lobbyRoomId)}</b>（非短码）</span>${this.btn('copy-invite','复制邀请链接')}<input id="room-invite-link" aria-label="邀请链接" readonly value="${esc(invite.href)}"></div>` : '';
-    return `<div class="pl-backdrop" aria-hidden="true"></div><div class="pl-room"><header class="pl-header"><div><span>PARTY ROOM</span><h2>${this.room?'联机大厅':'单机大厅'}</h2></div><p>玩家 <b>${this.slots.length} / ${rules.maxPlayers}</b>${!this.host?' · 等待房主':''}</p></header>${inviteHtml}<div class="pl-workspace"><div class="pl-seats"><div class="pl-namebar">${nameBar}</div><div class="pl-grid">${cards}</div></div><aside class="pl-settings"><div class="pl-panel-caption">${active?'对局状态':'房间设置'}</div>${active?battle:rulePanel}</aside></div><div class="pl-meta"><span role="status">${esc(this.status)}</span><span class="pl-type">${this.room?'C1/C2：至少2名真人，全部入座且在线，无AI；全员资源就绪后开局':'至少2名入座玩家（含AI），须有真人且真人在线；无需坐满'}</span></div><footer class="pl-footer">${this.btn('leave-room','← 离开','',false,'pl-leave')}<div>${this.room?this.btn('chat','聊天','',false,'pl-chat-toggle'):''}${!active?`${this.btn('add','＋ 添加 AI','',!this.canAdd)}${this.room?this.btn('board-match','C4 完整棋盘比赛','',!this.canBoardTrial)+this.btn('board-minigames','C3 棋盘＋小游戏回圈','',!this.canBoardTrial)+this.btn('board-items','C2 道具与机关','',!this.canBoardTrial)+this.btn('board-turns','C1 连续回合（禁道具/机关）','',!this.canBoardTrial)+this.btn('board-trial','棋盘移动联机测试','',!this.canBoardTrial):''}${this.btn('start',this.room && import.meta.env.VITE_ENABLE_CRAFT_ONLINE !== 'true'?'请用C4棋盘入口（mini联机未开放）':'开始游戏','',!this.canStart,'pl-start')}`:''}</div></footer>${this.chatHtml()}${this.modalHtml()}</div>`;
+    return `<div class="pl-backdrop" aria-hidden="true"></div><div class="pl-room"><header class="pl-header"><div><span>PARTY ROOM</span><h2>${this.room?'联机大厅':'单机大厅'}</h2></div><p>玩家 <b>${this.slots.length} / ${rules.maxPlayers}</b>${!this.host?' · 等待房主':''}</p></header>${inviteHtml}<div class="pl-workspace"><div class="pl-seats"><div class="pl-namebar">${nameBar}</div><div class="pl-grid">${cards}</div></div><aside class="pl-settings"><div class="pl-panel-caption">${active?'对局状态':'房间设置'}</div>${active?battle:rulePanel}</aside></div><div class="pl-meta"><span role="status">${esc(this.status)}</span><span class="pl-type">${this.room?'至少2名真人，全部入座且在线，无AI；全员资源就绪后开始棋盘比赛':'至少2名入座玩家（含AI），须有真人且真人在线；无需坐满'}</span></div><footer class="pl-footer">${this.btn('leave-room','← 离开','',false,'pl-leave')}<div>${this.room?this.btn('chat','聊天','',false,'pl-chat-toggle'):''}${!active?`${!this.room?this.btn('add','＋ 添加 AI','',!this.canAdd):''}${this.btn('start',this.room?'开始比赛':'开始游戏','',!this.canStart,'pl-start')}`:''}</div></footer>${this.chatHtml()}${this.modalHtml()}</div>`;
   }
   private chatHtml():string {
     if(!this.chatOpen||!this.room)return '';

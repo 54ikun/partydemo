@@ -70,7 +70,7 @@ test('单机存档保存读取死神、掉落和补给状态，拒绝畸形扩�
   exports.saveCheckpoint(saved); assert.ok(exports.readCheckpoint());
 });
 
-test('两人开局大厅：单机真人加AI稀疏席位，联机C1/C2按钮不要求满员且拒绝离线和站立', () => {
+test('两人开局大厅：单机真人加AI稀疏席位，联机比赛不要求满员且拒绝离线和站立', () => {
   const source = readFileSync(new URL('../src/game/partyLobby.ts', import.meta.url), 'utf8').replaceAll("import.meta.env.VITE_ENABLE_CRAFT_ONLINE", 'undefined');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
@@ -98,7 +98,7 @@ test('两人开局大厅：单机真人加AI稀疏席位，联机C1/C2按钮不�
   assert.equal(controller.players[1].partyLook.color,7);
   lobby.room = {isHost:true,phase:'lobby',rules:match.rules,players:match.seats.map(p=>({...p,bot:false}))};
   assert.equal(lobby.canBoardTrial,true);
-  assert.equal(lobby.canStart,false);
+  assert.equal(lobby.canStart,true);
   lobby.room.isHost=false; assert.equal(lobby.canBoardTrial,false);
   lobby.room.isHost=true;
   lobby.room.players[1].online=false; assert.equal(lobby.canBoardTrial,false);
@@ -130,13 +130,82 @@ test('实际GameSession复用核心且动画确认不重复扣费；本地AI席�
   assert.equal(session.state.completedTurns, 2); assert.equal(session.state.phase, 'round_pending');
 });
 
+function setupPartyLobby() {
+  const source = readFileSync(new URL('../src/game/partyLobby.ts', import.meta.url), 'utf8');
+  const exports = {}, commands = [], matches = [];
+  const maps = { pirate: {name:'海盗天堂',description:''}, wreck: {name:'沉船航线',description:''} };
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports, structuredClone, URL, location: { pathname:'/', origin:'http://127.0.0.1' }, document: { activeElement:null },
+    require: name => name.includes('lobby-rules') ? lobbyRules : name.includes('boardMaps') ? {BOARD_MAPS:maps,boardAssetUrl:()=>''} : {},
+  });
+  const lobby = new exports.PartyLobby({sendLobby:(...args)=>commands.push(args),sendToggleReady:()=>commands.push(['toggle_ready']),sendStartMatch:()=>assert.fail('不应调用旧开局命令')}, {get:()=>''}, match=>matches.push(match), ()=>{});
+  const root = {innerHTML:'',contains:()=>false,classList:{add(){},remove(){}},querySelectorAll:()=>[],querySelector:()=>null};
+  const buttons = () => [...root.innerHTML.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map(([,attrs,label])=>({dataset:{pl:/data-pl="([^"]*)"/.exec(attrs)?.[1],arg:/data-arg="([^"]*)"/.exec(attrs)?.[1]},disabled:/\bdisabled\b/.test(attrs),label}));
+  const click = (action,arg) => {
+    const button = buttons().find(btn=>btn.dataset.pl===action&&(arg===undefined||btn.dataset.arg===arg));
+    assert.ok(button, `缺少按钮 ${action}`);
+    root.onclick({target:{closest:()=>button}});
+  };
+  const change = (key,value) => root.onchange({target:{closest:()=>({dataset:{rule:key},value})}});
+  return {lobby,root,commands,matches,buttons,click,change};
+}
+
+test('实际PartyLobby联机仅显示开始比赛，发送棋盘command并保留房主、ready和入座限制', () => {
+  const env = setupPartyLobby(); const {lobby,root,commands,buttons,click,change} = env;
+  const players = [0,7].map(slot=>({slot,self:slot===0,bot:false,ready:false,online:true,name:`玩家${slot}`,look:lobbyRules.normalizeLook({},slot)}));
+  const room = {isHost:true,phase:'lobby',rules:{...lobbyRules.DEFAULT_RULES},players,lobbyRoomId:'fixture'};
+  lobby.render(root,room);
+  assert.deepEqual(buttons().filter(btn=>btn.dataset.pl==='start').map(btn=>btn.label),['开始比赛']);
+  for (const action of ['board-match','board-trial','board-turns','board-items','board-minigames','add','stand','rules','set-group']) assert.ok(!buttons().some(btn=>btn.dataset.pl===action),action);
+  assert.match(root.innerHTML,/<select data-rule="mode" disabled>/);
+  assert.ok(!root.innerHTML.includes('value="mini"'));
+  click('start'); assert.equal(commands.at(-1)[0],'start_board_match');
+  click('ready','0'); assert.equal(commands.at(-1)[0],'toggle_ready');
+  change('rounds','3'); assert.equal(commands.at(-1)[0],'lobby_rules'); assert.equal(commands.at(-1)[1].rounds,3);
+  change('mode','mini'); assert.equal(commands.at(-1)[1].mode,'board');
+  const count = commands.length;
+  lobby.action('stand'); lobby.action('add'); lobby.action('set-group','minigames'); lobby.action('board-trial');
+  assert.equal(commands.length,count);
+  for (const patch of [{isHost:false},{preparation:{generation:1}},{phase:'playing'},{rules:{...room.rules,mode:'mini'}}]) {
+    lobby.render(root,{...room,...patch});
+    if (patch.phase) assert.ok(!buttons().some(btn=>btn.dataset.pl==='start'));
+    else { assert.equal(buttons().find(btn=>btn.dataset.pl==='start').disabled,true); click('start'); }
+    assert.equal(commands.length,count);
+  }
+  lobby.render(root,{...room,isHost:false}); change('rounds','4'); assert.equal(commands.length,count);
+  for (const playerPatch of [{online:false},{bot:true},{slot:-1}]) {
+    lobby.render(root,{...room,players:[players[0],{...players[1],...playerPatch}]});
+    assert.equal(buttons().find(btn=>btn.dataset.pl==='start').disabled,true);
+  }
+  lobby.render(root,{...room,players:players.map(p=>({...p,self:false})).concat({...players[0],self:true,slot:-1})});
+  click('sit','1'); assert.equal(commands.at(-1)[0],'lobby_sit'); assert.equal(commands.at(-1)[1].slot,1);
+});
+
+test('实际PartyLobby单机mini、规则组、AI、站立与开局在联机往返后不回归', () => {
+  const {lobby,root,commands,matches,buttons,click,change} = setupPartyLobby();
+  lobby.enterLocal(); lobby.render(root,null);
+  assert.ok(buttons().some(btn=>btn.dataset.pl==='stand'));
+  click('rules'); click('set-group','minigames');
+  assert.equal(lobby.snapshot().mode,'mini');
+  click('add'); click('ready','0'); click('start');
+  assert.equal(matches.length,1); assert.equal(matches[0].rules.mode,'mini'); assert.equal(matches[0].seats[1].bot,true);
+  const local = structuredClone(lobby.local);
+  lobby.render(root,{isHost:true,phase:'lobby',rules:{...lobbyRules.DEFAULT_RULES},players:local.map(p=>({...p,bot:false})),lobbyRoomId:'fixture'});
+  assert.equal(lobby.snapshot().mode,'board'); change('mode','mini'); assert.equal(commands.at(-1)[1].mode,'board');
+  lobby.render(root,null); assert.equal(lobby.snapshot().mode,'mini'); assert.equal(lobby.snapshot().bots,1);
+  click('stand','0'); assert.ok(!lobby.local.some(p=>p.self)); click('sit','0');
+  change('mode','board'); assert.equal(lobby.snapshot().mode,'board');
+  click('rules'); click('set-group','quick'); assert.equal(lobby.snapshot().maxPlayers,4);
+  click('start'); assert.equal(matches.at(-1).rules.mode,'board');
+});
+
 // 执行真实客户端类，只替换SDK和浏览器边界，确定性驱动重试而不等待一分钟。
 function setup() {
   const timers = [];
   const rooms = [];
   const client = {
     calls: 0, failure: '',
-    async create() { return makeRoom(); },
+    async create(type, options) { this.created = {type,options}; return makeRoom(); },
     async joinById() { this.calls++; if (this.failure) throw new Error(this.failure); return makeRoom(); },
   };
   function makeRoom() {
@@ -144,7 +213,7 @@ function setup() {
     const room = { roomId: 'room', sessionId: 'connection', reconnection: {},
       onMessage(type, callback) { handlers[type] = callback; },
       onError() {}, onLeave(callback) { this.closed = callback; },
-      send() {}, async leave() {},
+      sent: [], send(...args) { this.sent.push(args); }, async leave() {},
       message(type, value) { handlers[type]?.(value); },
     };
     rooms.push(room);
@@ -168,6 +237,21 @@ async function connect(env) {
   env.rooms[0].message('identity', { playerId: 'player', recoveryToken: 'secret' });
   env.rooms[0].message('snapshot', { protocolVersion: 1, revision: 1, board: { phase: 'await_roll' } });
 }
+
+test('普通独立大厅创建显式board，棋盘开局使用带序号的网络command且状态不再声称仅移动实验', async () => {
+  const env = setup(); await connect(env);
+  assert.equal(env.client.created.type,'party');
+  assert.equal(env.client.created.options.rules.mode,'board');
+  env.session.send('start_board_match',{});
+  const [type,command] = env.rooms[0].sent.at(-1);
+  assert.equal(type,'command'); assert.equal(command.type,'start_board_match');
+  assert.equal(command.protocolVersion,1); assert.equal(command.sequence,1);
+  assert.match(env.session.getSnapshot().statusMessage,/棋盘比赛/);
+  assert.doesNotMatch(env.session.getSnapshot().statusMessage,/仅支持棋盘移动实验|不提供完整联机对局/);
+  env.rooms[0].message('command_result',{ok:false,error:'MATCH_NOT_IMPLEMENTED'});
+  assert.match(env.notices.at(-1),/开始比赛/);
+  env.session.dispose();
+});
 
 test('C1真实UI渲染使用权威窗口费用，而非固定40或10', () => {
   const source = readFileSync(new URL('../src/game/uiController.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_ENABLE_CRAFT_ONLINE', 'undefined');

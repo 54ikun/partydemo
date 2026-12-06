@@ -847,7 +847,7 @@ export class UiController {
 
     const roomsListHtml =
       mp.checkStatus !== 'ready'
-        ? `<div class="pp-empty-box">${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '当前未处于 Craft 固定版本联机环境。请打包并打开固定版本试玩，或返回主界面体验单人/AI 派对。' : '请先连接独立大厅服务；本地开发需启动服务端。首阶段仅支持联机大厅，单人/AI 对局可从主界面进入。'}</div>`
+        ? `<div class="pp-empty-box">${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '当前未处于 Craft 固定版本联机环境。请打包并打开固定版本试玩，或返回主界面体验单人/AI 派对。' : '请先连接独立大厅服务；本地开发需启动服务端。联机支持真人棋盘比赛，单人/AI 和仅限迷你游戏可从单机大厅进入。'}</div>`
         : mp.listError
           ? `<div class="pp-empty-box error">房间列表获取失败：${escapeHtml(mp.listError)}</div>`
           : !mp.listLoaded
@@ -1222,15 +1222,15 @@ export class UiController {
     this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
-        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c3 ? 'C3 棋盘与小游戏' : snap.boardTrial.c2 ? 'C2 道具与机关' : 'C1 权威连续回合') : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
-        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c3 ? '权威小游戏回圈 · 无C4整局终局/轮数限制' : snap.boardTrial.c2 ? '权威道具/机关 · 无小游戏/终局' : '受限切片 · 禁道具/地图机关/小游戏/终局') : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
+        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c4 ? '联机棋盘比赛' : snap.boardTrial.c3 ? 'C3 棋盘与小游戏' : snap.boardTrial.c2 ? 'C2 道具与机关' : 'C1 权威连续回合') : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
+        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c4 ? `第 ${snap.round}/${snap.maxRounds} 回合 · 目标圣杯 ${snap.targetGoblets}` : snap.boardTrial.c3 ? '权威小游戏回圈 · 无C4整局终局/轮数限制' : snap.boardTrial.c2 ? '权威道具/机关 · 无小游戏/终局' : '受限切片 · 禁道具/地图机关/小游戏/终局') : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
         ${tideBadge}${wormBadge}
       </div>
       <div class="pp-players-row">${cards}</div>
       <div class="pp-top-actions">
         <button id="btn-overview" class="pp-tool-btn" aria-pressed="${snap.overviewCamera}">${snap.overviewCamera ? '跟随镜头' : '全局视角'}</button>
         <button id="btn-board-settings" class="pp-tool-btn subtle">设置</button>
-        <button id="btn-back-home" class="pp-tool-btn subtle">${snap.boardTrial ? '退出联机实验' : '主菜单'}</button>
+        <button id="btn-back-home" class="pp-tool-btn subtle">${snap.boardTrial ? (snap.boardTrial.c4 ? '退出联机比赛' : '退出联机实验') : '主菜单'}</button>
         ${snap.overviewCamera ? `<span class="pp-map-controls">${this.touch ? '单指拖动 · 双指缩放' : '拖动 / 方向键平移 · 滚轮缩放'}</span>` : ''}
       </div>
     `;

@@ -95,6 +95,19 @@ export class BoardController {
   private authoritativeBoard: BoardTrialState | null = null;
   private onlineFinal: import('../multiplayer/standaloneSession').MatchFinal | null = null;
   private onlineEffectKey = '';
+  private onlineMotionScope = '';
+  private onlineMotionSnapshot: { turn: string; trace: number[]; nodes: Map<number, number> } | null = null;
+  private readonly onlineWalks = new Map<number, {
+    queue: THREE.Vector3[];
+    motion: ReturnType<BoardController['makeBoardMotion']> | null;
+    elapsed: number;
+    duration: number;
+  }>();
+
+  private clearOnlineBoardMotion(): void {
+    this.onlineMotionSnapshot = null;
+    this.onlineWalks?.clear();
+  }
   private localSession: GameSession | null = null;
   private notifiedBlockedSession: GameSession | null = null;
 
@@ -274,6 +287,12 @@ export class BoardController {
   }
 
   public applyOnlineRoom(room: OnlineRoomView | null): void {
+    if (this.disposed) return;
+    const scope = room ? `${room.lobbyRoomId}:${room.trialGeneration ?? room.preparation?.generation ?? ''}:${room.board?.map ?? room.preparation?.board.map ?? ''}:${room.minigame?.generation ?? ''}:${Boolean(room.final)}` : '';
+    if (scope !== this.onlineMotionScope) {
+      this.clearOnlineBoardMotion();
+      this.onlineMotionScope = scope;
+    }
     this.onlineFinal = room?.final ?? null;
     if (room?.final && room.board?.roster) room = { ...room, players: Object.values(room.board.roster).map(p => ({ ...p, self: p.sessionId === room!.dsSessionId, isSelf: p.sessionId === room!.dsSessionId })).sort((a,b) => a.slot-b.slot) };
     const preparation = room?.preparation;
@@ -343,25 +362,31 @@ export class BoardController {
     const mini = this.onlineMinigame;
     if (!mini) return;
     if (this.onlineMinigameGeneration !== mini.generation) {
+      this.clearOnlineBoardMotion();
       this.onlineMinigameGeneration = mini.generation;
       const generation = mini.generation;
+      const request = this.matchRequest;
+      const current = () => !this.disposed && request === this.matchRequest
+        && this.onlineMinigame?.generation === generation && this.authoritativeBoard !== null;
+      this.onlineMinigameReady = '';
       this.minigameStandings = [];
       this.visuals.boardGroup.visible = false;
       this.phase = 'minigame_intro';
       void preloadMinigames([mini.simulation.id]).then(async () => {
-      if (this.onlineMinigame?.generation !== generation || !this.authoritativeBoard) return;
-      this.minigame.start(mini.simulation.id, this.players, () => {}, {
-        authority: () => this.onlineMinigame?.generation === generation ? this.onlineMinigame.simulation : mini.simulation,
-        sendInput: intent => {
-          const current = this.onlineMinigame;
-          if (current?.generation === generation && current.phase === 'playing') this.commandSink?.('minigame_input', { generation, tick: current.simulation.tick, intent });
-        },
-      });
-      await this.minigame.ready();
-      if (this.onlineMinigame?.generation === generation) this.onlineMinigameReady = generation;
-      if (this.onlineMinigame?.generation === generation && this.onlineMinigame.phase === 'loading') this.commandSink?.('minigame_ready', { generation });
+        if (!current()) return;
+        this.minigame.start(mini.simulation.id, this.players, () => {}, {
+          authority: () => this.onlineMinigame?.generation === generation ? this.onlineMinigame.simulation : mini.simulation,
+          sendInput: intent => {
+            const snapshot = this.onlineMinigame;
+            if (current() && snapshot?.phase === 'playing') this.commandSink?.('minigame_input', { generation, tick: snapshot.simulation.tick, intent });
+          },
+        });
+        await this.minigame.ready();
+        if (!current()) return;
+        this.onlineMinigameReady = generation;
+        if (this.onlineMinigame?.phase === 'loading') this.commandSink?.('minigame_ready', { generation });
       }).catch(() => {
-        if (this.onlineMinigame?.generation === generation) this.commandSink?.('minigame_load_failed', { generation });
+        if (current()) this.commandSink?.('minigame_load_failed', { generation });
       });
     }
     if (mini.phase === 'loading' && !mini.ready[this.selfSessionId] && this.onlineMinigameReady === mini.generation) {
@@ -384,7 +409,7 @@ export class BoardController {
       if (state) {
         player.nodeId = state.nodeId; player.keys = state.keys;
         player.hp = state.hp ?? player.hp; player.goblets = state.goblets ?? player.goblets;
-        player.items = (state.items ?? []) as ItemId[];
+        player.items = [...(state.items ?? [])] as ItemId[];
         player.hasCactus = state.hasCactus ?? false; player.nukeTurns = state.nukeTurns ?? 0;
         this.rigs.get(player.id)?.setCactusVisible(player.hasCactus);
         this.rigs.get(player.id)?.setNukeState(player.nukeTurns > 0);
@@ -411,7 +436,7 @@ export class BoardController {
     this.activePrompt = null;
     this.boardLocomotion = 'idle';
     this.rebuildStandingPositions();
-    this.syncAllPlayerPositionsImmediate();
+    this.projectOnlineBoardMotion(board);
     this.visuals.updatePathGuide(board.trace);
     const item = board.lastItem;
     const effectKey = item ? `${this.trialRoomId}:${item.playerId}:${item.serial}` : '';
@@ -428,6 +453,81 @@ export class BoardController {
     }
     this.notify();
   }
+  private projectOnlineBoardMotion(board: BoardTrialState): void {
+    const previous = this.onlineMotionSnapshot;
+    const trace = board.trace;
+    const sameTurn = previous?.turn === board.turnSessionId;
+    const extendsTrace = sameTurn && previous.trace.length <= trace.length
+      && previous.trace.every((node, index) => node === trace[index]);
+    for (const player of this.players) {
+      const rig = this.rigs.get(player.id);
+      if (!rig) continue;
+      const target = this.getSlotWorldPos(player).clone();
+      const oldNode = previous?.nodes.get(player.id);
+      const active = this.boardSessions[player.id] === board.turnSessionId;
+      const added = extendsTrace && active ? trace.slice(previous.trace.length) : [];
+      const route = oldNode === undefined ? [] : [oldNode, ...added];
+      const ordinary = added.length > 0 && trace[previous!.trace.length - 1] === oldNode
+        && added.at(-1) === player.nodeId
+        && route.slice(1).every((to, index) => this.graph.getNode(route[index]).edges.some(edge => edge.to === to && edge.moveType === 'walk'));
+      const walk = this.onlineWalks.get(player.id);
+      // 轮转后的旧玩家可完成最后一步；同回合 trace 回退或改写则撤销旧路径。
+      const resetTrace = sameTurn && !extendsTrace && active;
+      if (ordinary && !resetTrace) {
+        const next = walk ?? { queue: [], motion: null, elapsed: 0, duration: 0 };
+        const targets = added.map((node, index) => index === added.length - 1 ? target : findBoardSlot(this.nodePosition(node), this.otherStandingPositions(player)));
+        if (next.queue.length + targets.length <= 8) {
+          next.queue.push(...targets.map(position => position.clone()));
+          this.onlineWalks.set(player.id, next);
+        } else {
+          this.onlineWalks.delete(player.id);
+          rig.root.position.copy(target);
+        }
+      } else if (oldNode !== player.nodeId || !previous || resetTrace || added.length > 0) {
+        this.onlineWalks.delete(player.id);
+        rig.root.position.copy(target);
+      } else if (!walk) {
+        rig.root.position.copy(target);
+      }
+      rig.setHighlight(this.phase === 'board_turn' && this.getActivePlayer().id === player.id);
+    }
+    // 不保存网络对象引用：调用方可能原地更新快照。
+    this.onlineMotionSnapshot = { turn: board.turnSessionId, trace: [...trace], nodes: new Map(this.players.map(p => [p.id, p.nodeId])) };
+  }
+
+  private updateOnlineBoardMotion(dt: number): void {
+    for (const player of this.players) {
+      const rig = this.rigs.get(player.id);
+      if (!rig) continue;
+      const walk = this.onlineWalks.get(player.id);
+      const before = rig.root.position.clone();
+      let moving = false;
+      if (walk) {
+        if (!walk.motion && walk.queue.length) {
+          const target = walk.queue.shift()!;
+          walk.motion = this.makeBoardMotion(rig.root, planBoardWalk(rig.root.position.clone(), target, this.otherStandingPositions(player)));
+          walk.duration = 0.25;
+          walk.elapsed = 0;
+        }
+        if (walk.motion) {
+          moving = true;
+          walk.elapsed += dt * (walk.queue.length >= 2 ? 1.5 : 1);
+          const t = Math.min(1, walk.elapsed / walk.duration);
+          walk.motion.sample(t, 0, dt);
+          if (t === 1) {
+            walk.motion = null;
+            if (!walk.queue.length) {
+              this.onlineWalks.delete(player.id);
+              rig.root.position.copy(this.getSlotWorldPos(player));
+            }
+          }
+        }
+      }
+      const speed = dt > 0 ? Math.hypot(rig.root.position.x - before.x, rig.root.position.z - before.z) / dt : 0;
+      rig.updateMotion(this.totalTime + player.id * 0.9, moving ? 'walk' : 'idle', 0, speed / BOARD_WALK_SPEED);
+    }
+  }
+
   private readonly aiDifficulty = new Map<number, number>();
   private boardVisuals: BoardVisualHandles | null = null;
   private minigameEngine: MinigameHost | null = null;
@@ -761,6 +861,7 @@ export class BoardController {
   }
 
   public returnToMainMenu(): void {
+    this.clearOnlineBoardMotion();
     this.localSession = null;
     if (this.phase === 'loading' && !this.boardPrepared) this.discardUnpreparedBoard();
     const cancelGeneration = this.preparingGeneration;
@@ -801,6 +902,10 @@ export class BoardController {
   }
 
   public clearInput(): void {
+    if (this.authoritativeBoard) {
+      this.clearOnlineBoardMotion();
+      if (this.boardPrepared && this.phase === 'board_turn') this.syncAllPlayerPositionsImmediate();
+    }
     this.minigameEngine?.releaseKeys();
     const mini = this.onlineMinigame;
     if (mini?.phase === 'playing') this.commandSink?.('minigame_input', { generation: mini.generation, tick: mini.simulation.tick, intent: { moveX: 0, moveZ: 0, primary: false, secondary: false } });
@@ -1876,6 +1981,7 @@ export class BoardController {
   // ═══════════════════════════════════════════════════════════
 
   private enterAwardsPhase(): void {
+    this.clearOnlineBoardMotion();
     if (this.phase === 'podium' || this.phase === 'awards') return;
     this.activeTask = null;
     this.activePrompt = null;
@@ -2055,7 +2161,11 @@ export class BoardController {
     if (this.authoritativeBoard) {
       if (this.onlineMinigame) this.minigame.update(clampedDt, this.totalTime);
       this.visuals.updateVisuals(this.totalTime, this.bloodTideTurns > 0);
-      for (const player of this.players) this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, 'idle', 0, 1);
+      if (this.phase === 'board_turn' && !this.onlineMinigame && !this.onlineFinal) this.updateOnlineBoardMotion(clampedDt);
+      else {
+        this.clearOnlineBoardMotion();
+        for (const player of this.players) this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, 'idle', 0, 1);
+      }
       this.updateCamera(clampedDt);
       return;
     }
@@ -2232,6 +2342,7 @@ export class BoardController {
   }
 
   public dispose(): void {
+    this.clearOnlineBoardMotion();
     this.disposed = true;
     this.matchRequest += 1;
     this.loadAbort?.abort();

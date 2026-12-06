@@ -33,7 +33,7 @@ export default defineConfig({
     host: '127.0.0.1', port: 5174, strictPort: true,
     proxy: {
       '/network': {
-        target: 'http://127.0.0.1:2567', ws: true,
+        target: process.env.COLYSEUS_PROXY_TARGET || 'http://127.0.0.1:2567', ws: true,
         rewrite: (path) => path.replace(/^\/network/, ''),
       },
     },

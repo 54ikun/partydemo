@@ -8,6 +8,7 @@ interface MinigameEntry {
 const ID_PATTERN = /^[a-z][a-z0-9_]{1,47}$/;
 const entries = new Map<string, MinigameEntry>();
 const loaded = new Map<string, MinigameFactory>();
+const failed = new Set<string>();
 
 /** 运行时注册（如外部包或调试插件）。目录内插件会被自动发现，无需调用。 */
 export function registerMinigame(manifest: MinigameManifest, load: () => Promise<MinigameFactory>): boolean {
@@ -44,7 +45,7 @@ export function listMinigames(playerCount?: number): MinigameManifest[] {
     playerCount === undefined || (playerCount >= (m.minPlayers ?? 1) && playerCount <= (m.maxPlayers ?? Infinity));
   return [...entries.values()]
     .map((entry) => entry.manifest)
-    .filter((m) => m.enabled !== false && fits(m))
+    .filter((m) => m.enabled !== false && !failed.has(m.id) && fits(m))
     .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id));
 }
 
@@ -55,9 +56,10 @@ export async function preloadMinigames(ids: readonly string[]): Promise<void> {
     if (!entry || loaded.has(id)) return;
     try {
       loaded.set(id, await entry.load());
+      failed.delete(id);
     } catch (error) {
-      console.error(`[minigames] 插件 ${id} 加载失败，已移出轮换`, error);
-      entries.delete(id);
+      console.error(`[minigames] 插件 ${id} 加载失败，已移出轮换，可按 id 重试`, error);
+      failed.add(id);
     }
   }));
 }
