@@ -177,7 +177,7 @@ test('C1真实UI渲染使用权威窗口费用，而非固定40或10', () => {
   const ui = Object.create(exports.UiController.prototype);
   ui.bottomDock = { innerHTML: '', querySelector() { return null; }, querySelectorAll() { return []; } };
   for (const [choice,cost,text] of [['buy',17,'17钥匙开箱'],['fire',10,'10钥匙乘大炮']]) {
-    ui.renderBottomDock({ boardTrial: { mode: 'board_turns', round: 1, phase: 'chest_choice', window: { id: '1:2', deadline: 5000, choices: [choice], keyCosts: {[choice]:cost} }, notice: '', diceValue: 2 }, players: [], boardTrialCanAct: true });
+    ui.renderBottomDock({ boardTrial: { mode: 'board_turns', round: 1, phase: 'chest_choice', turnSessionId: 'player-1', players: { 'player-1': { items: [], nukeTurns: 0 } }, window: { id: '1:2', deadline: 5000, choices: [choice], keyCosts: {[choice]:cost} }, notice: '', diceValue: 2 }, players: [], boardTrialCanAct: true });
     assert.ok(ui.bottomDock.innerHTML.includes(text));
     if (choice==='buy') assert.ok(!ui.bottomDock.innerHTML.includes('40钥匙开箱'));
   }
