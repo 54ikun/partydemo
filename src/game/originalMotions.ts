@@ -1,4 +1,15 @@
 import { AnimationClip, QuaternionKeyframeTrack, VectorKeyframeTrack } from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { loadModel } from '../infrastructure/assets/loadModel';
+import { JOG_ASSET } from './jogAnimation';
+
+let jogCache: Promise<GLTF | null> | undefined;
+export function loadJogMotion(): Promise<GLTF | null> {
+  return jogCache ??= loadModel(`${import.meta.env.BASE_URL}${JOG_ASSET}`, AbortSignal.timeout(12_000)).catch(error => {
+    console.error(`[JogMotion:${JOG_ASSET}] 加载失败，正在使用旧动作（并非新慢跑）`, error);
+    return null;
+  });
+}
 
 type MotionName = 'run' | 'victory' | 'hold' | 'fire';
 export type CharacterMotion = 'idle' | 'walk' | 'diceJump' | 'run' | 'jump' | 'fall' | 'land' | 'victory';

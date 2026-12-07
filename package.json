@@ -10,6 +10,8 @@
     "start": "node tools/start.mjs",
     "dev": "node tools/start.mjs dev",
     "server": "node tools/start.mjs server",
+    "dev:lan": "node tools/start.mjs dev:lan",
+    "server:lan": "node tools/start.mjs server:lan",
     "test:network": "node --test tests/network-integration.test.mjs",
     "test:network-ui": "node tools/smoke-network.mjs",
     "test:network-board": "node tools/smoke-network-board.mjs",

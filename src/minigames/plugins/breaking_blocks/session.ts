@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { defineSession } from '../../sdk';
-import { locomotion, runnerPosition, spawnRunners, syncRunnerRig } from '../../kit/runner';
+import { runnerPosition, spawnRunners } from '../../kit/runner';
+import { runnerPresentation } from '../../kit/runnerPresentation';
 import { simulationDriver } from '../../kit/simulation';
 
 export default defineSession((ctx) => {
   const simulate = simulationDriver(ctx, 'breaking_blocks');
+  const presentRunner = runnerPresentation(Boolean(ctx.authority), -10, .25);
   const geometry = new THREE.BoxGeometry(2.08, 0.78, 2.08);
   const blocks = Array.from({ length: 25 }, (_, i) => {
     const mat = new THREE.MeshStandardMaterial({
@@ -32,8 +34,8 @@ export default defineSession((ctx) => {
       for (const r of runners) {
         const p = state.players.find(p => p.id === r.player.id)!;
         Object.assign(r, p);
-        syncRunnerRig(r, p.vx, p.vz, time, locomotion(r, p.vx, p.vz, -10), ctx.authority ? 1 - Math.exp(-20 * dt) : 1, .25);
-        if (!p.alive) r.rig.root.rotation.z += 4 * dt;
+        const alive = presentRunner(r, state.tick, dt, time);
+        if (!alive) r.rig.root.rotation.z += 4 * dt;
       }
     },
     getPlayerPosition: playerId => runnerPosition(runners, playerId),

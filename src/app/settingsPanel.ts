@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, QUALITY_PROFILES, type GameSettings } from './gameSettings';
+import { browserOrientationEnvironment, tryExitFullscreen, tryMobileLandscape } from './mobileOrientation';
 
 export function createSettingsPanel(
   container: HTMLElement,
@@ -39,9 +40,50 @@ export function createSettingsPanel(
         <legend>声音</legend>
         <label class="game-settings-row"><span>游戏音效</span><input type="checkbox" name="sound"></label>
       </fieldset>
+      ${touch ? `<fieldset>
+        <legend>手机屏幕</legend>
+        <p>竖屏也可继续游戏。想横屏时，请关闭系统方向锁定（锁屏旋转），再转动手机；如不支持，可尝试系统浏览器。网页不能保证强制横屏。</p>
+        <button type="button" data-settings-landscape>尝试横屏/全屏</button>
+        <button type="button" data-settings-exit-fullscreen hidden>退出全屏</button>
+        <p role="status" aria-live="polite" aria-atomic="true" data-settings-orientation-status></p>
+      </fieldset>` : ''}
       <footer><button type="button" data-settings-reset>恢复默认</button><button type="submit">完成</button></footer>
     </form>
   `;
+  let disposed = false;
+  let orientationBusy = false;
+  const landscapeButton = dialog.querySelector<HTMLButtonElement>('[data-settings-landscape]');
+  const exitFullscreenButton = dialog.querySelector<HTMLButtonElement>('[data-settings-exit-fullscreen]');
+  const orientationStatus = dialog.querySelector<HTMLElement>('[data-settings-orientation-status]');
+  function syncFullscreen(): void {
+    if (disposed || !exitFullscreenButton) return;
+    exitFullscreenButton.hidden = !document.fullscreenElement || !document.exitFullscreen;
+  }
+  async function changeOrientation(exit: boolean): Promise<void> {
+    if (disposed || orientationBusy || !orientationStatus) return;
+    orientationBusy = true;
+    landscapeButton!.disabled = true;
+    exitFullscreenButton!.disabled = true;
+    orientationStatus.textContent = exit ? '正在尝试退出全屏…' : '正在尝试全屏和横屏…';
+    try {
+      const environment = browserOrientationEnvironment();
+      const message = await (exit ? tryExitFullscreen : tryMobileLandscape)(environment, () => disposed);
+      if (!disposed) orientationStatus.textContent = message;
+    } catch {
+      if (!disposed) orientationStatus.textContent = '浏览器未能完成请求，可继续竖屏游戏。请关闭系统方向锁定后转动手机，或尝试系统浏览器；网页不能保证强制横屏。';
+    } finally {
+      if (!disposed) {
+        orientationBusy = false;
+        landscapeButton!.disabled = false;
+        exitFullscreenButton!.disabled = false;
+        syncFullscreen();
+      }
+    }
+  }
+  landscapeButton?.addEventListener('click', () => { void changeOrientation(false); });
+  exitFullscreenButton?.addEventListener('click', () => { void changeOrientation(true); });
+  if (touch) document.addEventListener('fullscreenchange', syncFullscreen);
+  syncFullscreen();
   const form = dialog.querySelector('form')!;
   const quality = form.elements.namedItem('quality') as HTMLSelectElement;
   const frameLimit = form.elements.namedItem('frameLimit') as HTMLSelectElement;
@@ -79,13 +121,19 @@ export function createSettingsPanel(
   sync(initial);
   return {
     get open() { return dialog.open; },
-    show() { if (!dialog.open) dialog.showModal(); },
+    show() { if (!disposed && !dialog.open) { syncFullscreen(); dialog.showModal(); } },
     sync,
     showFps(value: number) {
       if (fps.hidden) return;
       const text = value > 0 ? `${value} FPS` : '— FPS';
       if (fps.textContent !== text) fps.textContent = text;
     },
-    dispose() { dialog.remove(); fps.remove(); },
+    dispose() {
+      disposed = true;
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      dialog.removeEventListener('close', onClose);
+      dialog.remove();
+      fps.remove();
+    },
   };
 }

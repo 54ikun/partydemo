@@ -5,8 +5,9 @@ import rawAssets from '../../configs/assets.json';
 import runtimeMeta from '../../game-runtime.json';
 import { resolveAssetUrl } from '../../vendor/lightgame/tools/assets.mjs';
 import { loadModel } from '../infrastructure/assets/loadModel';
-import { loadOriginalMotions, type CharacterMotion } from './originalMotions';
+import { loadOriginalMotions, loadJogMotion, type CharacterMotion } from './originalMotions';
 import { buildCharacterJumps, DICE_IMPACT, DICE_JUMP_BLEND } from './diceJumpAnimation';
+import { bindJog, JOG_ASSET } from './jogAnimation';
 import { synthesizeHumanoidIdleAndWalk } from './skeletonAnimations';
 import { sound } from './sound';
 import type { OriginalCharacterId } from '../../ds/lobby-rules.mjs';
@@ -221,7 +222,7 @@ function normalizeModelToHeight(model: THREE.Object3D, targetHeight: number): vo
 async function prepareCharacter(model: OriginalCharacterId) {
   const path = getSlotAssetPath(ORIGINAL_CHARACTERS[model].slot);
   if (!path) throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型未配置路径`);
-  const [source, motions] = await Promise.all([loadCachedGlb(path), loadOriginalMotions()]);
+  const [source, motions, jogSource] = await Promise.all([loadCachedGlb(path), loadOriginalMotions(), loadJogMotion()]);
   const prepared = prepareClonedGlb(source.scene);
   const { cloned, skinnedMeshCount } = prepared;
   if (!skinnedMeshCount || !cloned.getObjectByName('mixamorigHips')) {
@@ -234,15 +235,26 @@ async function prepareCharacter(model: OriginalCharacterId) {
     jumps = buildCharacterJumps(cloned, idle);
     jumpClipCache.set(source.scene, jumps);
   }
+  let jog: THREE.AnimationClip | undefined;
+  if (jogSource) {
+    try {
+      const clip = jogSource.animations.find(clip => clip.name === 'Jog_InPlace');
+      if (!clip) throw new Error('Jog_InPlace clip missing');
+      jog = bindJog(jogSource.scene, clip, cloned);
+    } catch (error) {
+      console.error(`[JogMotion:${model}:${JOG_ASSET}] 绑定失败，正在使用旧动作（并非新慢跑）`, error);
+    }
+  }
+  cloned.userData.locomotion = jog ? 'Jog_InPlace' : 'legacy-fallback';
   normalizeModelToHeight(cloned, CHARACTER_HEIGHT);
   return {
     ...prepared,
     motions: {
       ...motions,
-      actions: { idle, walk, ...motions.actions, ...jumps },
-      preview: [idle, walk, jumps.diceJump, motions.actions.run, jumps.jump, ...motions.preview, jumps.fall, jumps.land],
+      actions: { idle, walk, ...motions.actions, ...jumps, ...(jog ? { walk: jog, run: jog } : {}) },
+      preview: [idle, ...(jog ? [jog] : []), walk, jumps.diceJump, motions.actions.run, jumps.jump, ...motions.preview, jumps.fall, jumps.land],
       diceImpact: DICE_IMPACT,
-      footsteps: [walk.duration / 8, walk.duration * 5 / 8],
+      footsteps: [(jog ?? walk).duration / 8, (jog ?? walk).duration * 5 / 8],
     },
   };
 }
@@ -354,7 +366,7 @@ export function attachCharacterGlb(
       const action = animation.actions[state];
       const previous = animation.actions[currentState];
       if (restartJump && currentState === 'jump' && state === 'jump') action.reset().setEffectiveWeight(1).play();
-      if (currentState !== state) {
+      if (currentState !== state && action !== previous) {
         if (diceBlend) {
           diceBlend.outgoing.stop();
           diceBlend = undefined;
@@ -373,7 +385,7 @@ export function attachCharacterGlb(
         }
       }
       currentState = state;
-      if (state === 'walk') action.setEffectiveTimeScale(walkRate);
+      if (state === 'walk' || state === 'run') action.setEffectiveTimeScale(Math.max(0, walkRate));
       if (diceBlend) {
         diceBlend.elapsed += dt;
         const weight = THREE.MathUtils.smoothstep(diceBlend.elapsed, 0, diceBlend.duration);

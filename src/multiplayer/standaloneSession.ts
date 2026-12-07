@@ -120,7 +120,7 @@ export class StandaloneSession {
         if (this.disposed) return;
         if (!health.ok || health.protocolVersion !== 1) throw new Error('大厅服务协议不兼容，请检查服务端版本');
         this.state.checkStatus = 'ready';
-        this.state.statusMessage = this.room ? '已连接独立大厅；第二阶段仅支持棋盘移动实验，不结算格子、道具或小游戏，不提供完整联机对局' : '独立大厅已就绪；支持大厅与第二阶段棋盘移动实验，不结算格子、道具或小游戏，不提供完整联机对局';
+        this.state.statusMessage = this.room ? '已连接独立大厅；由房主开始棋盘比赛，全员资源就绪后开局' : '独立大厅已就绪；可创建或加入房间，进行真人棋盘比赛';
         await this.refreshRoomList();
         this.startPolling();
       } catch (error) {
@@ -167,7 +167,7 @@ export class StandaloneSession {
     this.emit();
     try {
       if (!recoveryToken) { this.identity = null; this.lastNotice = ''; }
-      const options = { protocolVersion: 1, name: this.state.playerName, ...(recoveryToken ? { recoveryToken } : {}) };
+      const options = { protocolVersion: 1, name: this.state.playerName, ...(!roomId ? { rules: { mode: 'board' } } : {}), ...(recoveryToken ? { recoveryToken } : {}) };
       const room = roomId ? await this.client.joinById(roomId, options) : await this.client.create('party', options);
       if (this.disposed || generation !== this.generation) {
         await room.leave().catch(() => undefined);
@@ -180,7 +180,7 @@ export class StandaloneSession {
       this.stopPolling();
       this.state.activeLobbyRoomId = room.roomId;
       this.state.disconnectedRoomId = '';
-      this.state.statusMessage = '已连接独立大厅；第二阶段仅支持棋盘移动实验，不结算格子、道具或小游戏，不提供完整联机对局';
+      this.state.statusMessage = '已连接独立大厅；由房主开始棋盘比赛，全员资源就绪后开局';
       const current = () => !this.disposed && this.room === room && generation === this.generation;
       room.onMessage('identity', (identity: { playerId: string; recoveryToken: string }) => {
         if (current()) this.identity = identity;
@@ -201,10 +201,10 @@ export class StandaloneSession {
       room.onMessage('command_result', (result: { sequence: number; ok: boolean; error?: string }) => {
         if (!current() || result.ok) return;
         const errors: Record<string, string> = {
-          MATCH_NOT_IMPLEMENTED: '尚未实现完整联机对局，不能开始比赛；第二阶段仅支持棋盘移动实验，不结算格子、道具或小游戏。',
-          TRIAL_REQUIRES_HUMANS: '棋盘移动实验需要至少两名已入座的真人玩家，请移除 AI 玩家并等待真人加入。',
-          TRIAL_ALREADY_RUNNING: '棋盘移动实验已经开始，不能重复启动。',
-          TRIAL_BOARD_MODE_ONLY: '棋盘移动实验仅支持棋盘模式，请由房主先修改大厅规则。',
+          MATCH_NOT_IMPLEMENTED: '此开局命令暂不支持，请使用大厅的“开始比赛”进入棋盘比赛。',
+          TRIAL_REQUIRES_HUMANS: '联机棋盘需要至少两名已入座的真人玩家，请移除 AI 玩家并等待真人加入。',
+          TRIAL_ALREADY_RUNNING: '房间已进入准备或对局，不能重复启动。',
+          TRIAL_BOARD_MODE_ONLY: '此联机入口仅支持棋盘模式，请由房主先修改大厅规则。',
           HOST_ONLY: '仅房主可以执行此操作。',
         };
         const message = errors[result.error || ''] || `大厅操作失败：${result.error || '未知错误'}`;
@@ -248,7 +248,7 @@ export class StandaloneSession {
         this.identity = null;
         this.onSnapshot?.(null, '', '');
       }
-      this.state.statusMessage = /TRIAL_ALREADY_RUNNING/.test(detail) ? '房间正在准备或实验中，暂不能加入。'
+      this.state.statusMessage = /TRIAL_ALREADY_RUNNING/.test(detail) ? '房间正在准备或对局中，暂不能加入。'
         : /LOBBY_FULL|full/i.test(detail) ? '房间已满员（含短断线保留席位）。'
         : /not found|not available|invalid room/i.test(detail) ? '房间已失效或不存在，请检查完整定位码。'
         : /RECOVERY_EXPIRED/.test(detail) ? '恢复凭据已失效，请退出后重新加入。'
