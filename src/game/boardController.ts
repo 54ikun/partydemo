@@ -623,7 +623,7 @@ export class BoardController {
   constructor(
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
-    private readonly prepareEnvironment: () => THREE.Vector3,
+    private readonly prepareEnvironment: () => void,
     private readonly renderPreparedBoard: () => void,
   ) {
     this.scene = scene;
@@ -634,6 +634,11 @@ export class BoardController {
   public hasWorldView(): boolean {
     if (this.phase === 'title') return this.menuView === 'model_lab';
     return this.phase !== 'loading';
+  }
+
+  public getRenderBoardMap(): BoardMapId | null {
+    // The loading pipeline also renders one warm-up frame of the board.
+    return this.phase === 'board_turn' || this.phase === 'loading' ? this.activeMap : null;
   }
 
   private initModelPreviewStage(): void {

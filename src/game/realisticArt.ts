@@ -638,6 +638,15 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
       if (!(object instanceof THREE.Mesh)) return;
       object.receiveShadow = true;
     });
+    if (graph.map === 'wreck') {
+      built.getObjectByName('Environment')?.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        // GLTFLoader splits the exported material batches into separate meshes.
+        // Exclude oil, glass and fades so they do not cast solid silhouettes.
+        const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
+        object.castShadow = materials.every(mat => !mat.transparent && !/oil|glass|fade/i.test(mat.name));
+      });
+    }
     tidalWater?.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
