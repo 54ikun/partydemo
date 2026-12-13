@@ -21,7 +21,7 @@ test('新房间独立、默认八席，加入建立服务端玩家与房主', ()
   assert.equal(state.revision, 1);
   assert.deepEqual(state.players.host, {
     uid:'host', sessionId:'host', name:'船长', slot:0, bot:false, difficulty:1,
-    look:{ color:0, hat:0, cape:'none', model:'googley' },
+    look:{ color:0, hat:0, cape:'none', model:'caramel' },
     ready:false, online:true, hp:100, keys:0, goblets:0, nodeId:0,
   });
   state.rules.rounds = 1;
@@ -139,7 +139,7 @@ test('资料只可修改自己或房主机器人，不能改写权威属性', ()
   assert.equal(state.players.host.look.hat, 3);
   assert.equal(state.players.host.hp, 100);
   assert.equal(state.players.host.bot, false);
-  command(state, 'lobby_profile', { slot:2, name:'机器人', look:{ model:'goggles' } });
+  command(state, 'lobby_profile', { slot:2, name:'机器人', look:{ model:'caramel' } });
   assert.equal(Object.values(state.players).find(player => player.bot).name, '机器人');
   for (const look of [null, [], { color:8 }, { hat:'1' }, { cape:'bad' }, { model:'bad' }, { unknown:1 }]) {
     rejected(state, () => command(state, 'lobby_profile', { name:'不应写入', look }), 'INVALID_LOOK');

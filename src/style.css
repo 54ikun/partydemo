@@ -1610,6 +1610,10 @@ html, body {
   gap: 8px;
 }
 
+#ui-stage:has(.pp-many-players) [data-layer="toast"] {
+  padding-top: 244px;
+}
+
 .pp-toast {
   background: rgba(24, 20, 16, 0.92);
   color: var(--ui-parchment);

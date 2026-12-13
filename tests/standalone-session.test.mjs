@@ -58,8 +58,8 @@ test('单机存档保存读取死神、掉落和补给状态，拒绝畸形扩�
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {}, storage = new Map();
   vm.runInNewContext(compiled, { exports, localStorage: { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k) ?? null },
-    require: name => name.includes('lobby-rules') ? { normalizeRules: r => r, cleanName: n => n, normalizeLook: l => l } : name.includes('boardMaps') ? { getMapNodeCount: () => 71 } : name.includes('board-rewards') ? { LANDING_RULES: { bloodTideRounds: 2, wormRounds: 1 } } : {} });
-  const saved = { match: { rules: { maxPlayers: 8, map: 'pirate' }, seats: [{slot:2,self:true,bot:false,name:'a',look:{},difficulty:2},{slot:7,self:false,bot:true,name:'b',look:{},difficulty:2}] },
+    require: name => name.includes('lobby-rules') ? { normalizeRules: r => r, cleanName: n => n, normalizeLook: l => l } : name.includes('boardMaps') ? { getMapNodeCount: () => 178 } : name.includes('board-rewards') ? { LANDING_RULES: { bloodTideRounds: 2, wormRounds: 1 } } : {} });
+  const saved = { match: { rules: { maxPlayers: 8, map: 'astral' }, seats: [{slot:2,self:true,bot:false,name:'a',look:{},difficulty:2},{slot:7,self:false,bot:true,name:'b',look:{},difficulty:2}] },
     players: [0,1].map(id => ({id,nodeId:0,hp:30,keys:35,goblets:0,telemetry:{},items:[]})), order:[0,1], round:1, games:0, completedTurns:2,chest:2,cache:-1,bloodTideTurns:0,wormTurns:0,
     reaperClaims:[[9,{ownerId:0,mode:'hp'}]],droppedKeys:[{ownerId:1,nodeId:4,amount:8}],cacheRespawn:2 };
   exports.saveCheckpoint(saved);
@@ -133,7 +133,7 @@ test('实际GameSession复用核心且动画确认不重复扣费；本地AI席�
 function setupPartyLobby() {
   const source = readFileSync(new URL('../src/game/partyLobby.ts', import.meta.url), 'utf8');
   const exports = {}, commands = [], matches = [];
-  const maps = { pirate: {name:'海盗天堂',description:''}, wreck: {name:'沉船航线',description:''} };
+  const maps = { astral: {name:'四季星岛',description:''} };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, structuredClone, URL, location: { pathname:'/', origin:'http://127.0.0.1' }, document: { activeElement:null },
     require: name => name.includes('lobby-rules') ? lobbyRules : name.includes('boardMaps') ? {BOARD_MAPS:maps,boardAssetUrl:()=>''} : {},
@@ -281,7 +281,7 @@ test('准备代次直接切换只清理本地任务，不向新代次发送取�
     setMenuView(view) { this.menuView = view; },
     launchLocalLobby() { this.phase = 'loading'; },
   });
-  const room = { lobbyRoomId: 'room', dsSessionId: 'a', rules: {}, players: [{ sessionId: 'a', slot: 0 }], preparation: { generation: 2, board: { map: 'pirate' } } };
+  const room = { lobbyRoomId: 'room', dsSessionId: 'a', rules: {}, players: [{ sessionId: 'a', slot: 0 }], preparation: { generation: 2, board: { map: 'astral' } } };
   controller.applyOnlineRoom(room);
   assert.equal(controller.menuView, 'multiplayer');
   assert.equal(controller.preparingGeneration, 2);

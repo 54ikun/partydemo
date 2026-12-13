@@ -6,7 +6,7 @@ const mapData = { nodes: [{ kind: 1, edges: [[1, 0], [2, 0]] }, { kind: 5, edges
 
 test('session orchestrates an explicitly limited board trial without coupling to transport', () => {
   let time = 100;
-  const session = createNetworkSession({ maps: { pirate: mapData }, now: () => time, random: () => 0, diceRules: { minDice: 1, maxDice: 6 } });
+  const session = createNetworkSession({ maps: { astral: mapData }, now: () => time, random: () => 0, diceRules: { minDice: 1, maxDice: 6 } });
   joinLobby(session.lobby, 'host', '甲');
   assert.equal(session.command('host', 'start_board_trial', {}).ok, false);
   joinLobby(session.lobby, 'guest', '乙');
@@ -36,7 +36,7 @@ test('session orchestrates an explicitly limited board trial without coupling to
 
 test('两人开局：C1/C2及旧移动入口保留房主、真人、在线、模式和资源ready限制', () => {
   for (const type of ['start_board_trial', 'start_board_turns', 'start_board_items']) {
-    const session = createNetworkSession({ maps: { pirate: mapData }, random: () => 0 });
+    const session = createNetworkSession({ maps: { astral: mapData }, random: () => 0 });
     session.join('host', '甲');
     assert.equal(session.command('host', type, {}).error, 'TRIAL_REQUIRES_HUMANS');
     session.join('guest', '乙');
@@ -68,7 +68,7 @@ test('两人开局：C1/C2及旧移动入口保留房主、真人、在线、模
 });
 
 test('trial does not silently accept bots or mini-only mode', () => {
-  const session = createNetworkSession({ maps: { pirate: mapData } });
+  const session = createNetworkSession({ maps: { astral: mapData } });
   joinLobby(session.lobby, 'host', '甲');
   joinLobby(session.lobby, 'guest', '乙');
   session.command('host', 'lobby_bot', { action: 'add' });

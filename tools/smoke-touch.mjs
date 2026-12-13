@@ -67,7 +67,7 @@ try {
   };
 
   await openLobby();
-  await page.locator('[data-rule="map"]').selectOption('pirate');
+  assert.equal(await page.locator('[data-rule="map"]').inputValue(), 'astral');
   await page.locator('[data-rule="turnSeconds"]').selectOption('0');
   await fillLobby(8);
   await page.locator('[data-pl="start"]').tap();
@@ -154,7 +154,7 @@ try {
   await overview.tap();
   await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().camera.position[1] < 25);
   assert.equal(await overview.getAttribute('aria-pressed'), 'false');
-  await page.evaluate(() => { Math.random = () => 0; });
+  await page.evaluate(() => { Math.random = () => .5; });
   await page.locator('#btn-roll-dice').tap();
   const route = page.getByRole('button', { name: '路线 1', exact: true });
   await route.waitFor();

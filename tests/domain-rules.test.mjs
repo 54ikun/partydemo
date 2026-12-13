@@ -14,7 +14,7 @@ test('缺省和非对象大厅输入归一化', () => {
   for (const value of [undefined, null, 42, 'mini']) assert.deepEqual(lobby.normalizeRules(value), lobby.DEFAULT_RULES);
 });
 test('大厅有效边界与枚举保持不变', () => {
-  const rules = { mode:'mini', maxPlayers:4, map:'wreck', rounds:50, trophies:20, turnSeconds:90, minigames:30 };
+  const rules = { mode:'mini', maxPlayers:4, map:'astral', rounds:50, trophies:20, turnSeconds:90, minigames:30 };
   assert.deepEqual(lobby.normalizeRules(rules), rules);
 });
 test('大厅拒绝字符串数字、小数、越界和非法枚举', () => {
@@ -27,13 +27,13 @@ test('大厅归一化不改写原对象', () => {
 });
 test('角色外观白名单及旧存档迁移', () => {
   const look = { color:7, hat:3, cape:'starlight' };
-  assert.deepEqual(lobby.normalizeLook({ ...look, body:2, goggles:1 }, 2), { ...look, model:'buttons' });
-  assert.deepEqual(lobby.normalizeLook({ color:8, hat:4, cape:'invalid' }, 9), { color:1, hat:0, cape:'none', model:'beady' });
+  assert.deepEqual(lobby.normalizeLook({ ...look, body:2, goggles:1 }, 2), { ...look, model:'caramel' });
+  assert.deepEqual(lobby.normalizeLook({ color:8, hat:4, cape:'invalid' }, 9), { color:1, hat:0, cape:'none', model:'caramel' });
   for (const model of lobby.ORIGINAL_CHARACTER_IDS) {
     const saved = JSON.parse(JSON.stringify({...look, model}));
     assert.deepEqual(compatibleLobby.normalizeLook(saved), saved);
   }
-  assert.deepEqual(lobby.normalizeLook({...look, model:'classic'}), {...look, model:'googley'});
+  assert.deepEqual(lobby.normalizeLook({...look, model:'classic'}), {...look, model:'caramel'});
 });
 test('昵称移除控制字符、裁剪长度与空名回退', () => {
   assert.equal(lobby.cleanName('  船\u0000长\n  '), '船长');

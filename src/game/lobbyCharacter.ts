@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { CapeId, PartyLook } from '../../ds/lobby-rules.mjs';
 import { attachCharacterGlb, CHARACTER_HEIGHT, isCharacterColorTintEnabled } from './assetSlots';
-import type { CharacterMotion } from './originalMotions';
+import type { CharacterMotion } from './characterMotions';
 
 export interface CharacterRig {
   readonly ready: Promise<void>;
@@ -76,8 +76,8 @@ export function createLobbyCharacter(color: number, look: PartyLook): CharacterR
     for (const material of Array.isArray(node.material) ? node.material : [node.material]) materials.add(material);
   });
   const glb = attachCharacterGlb(look.model, bodyPivot, isCharacterColorTintEnabled() ? color : null, (model) => {
-    model.getObjectByName('mixamorigHead')?.attach(hatAnchor);
-    model.getObjectByName('mixamorigSpine2')?.attach(capeAnchor);
+    model.getObjectByName('Head')?.attach(hatAnchor);
+    model.getObjectByName('Chest')?.attach(capeAnchor);
     accessories.visible = true;
   });
   let lastTime: number | undefined;
@@ -110,7 +110,8 @@ export function createLobbyCharacter(color: number, look: PartyLook): CharacterR
 
 /** Back attachment. The sample styles use the same shoulder anchor and silhouette. */
 function addCape(anchor: THREE.Group, id: Exclude<CapeId,'none'>): void {
-  anchor.position.set(0,1.18,-.185);
+  anchor.position.set(0,.9,-.46);
+  anchor.scale.setScalar(.78);
   const crimson = id === 'crimson';
   const base = crimson ? 0xbb2746 : 0x4351bf;
   const accent = crimson ? 0xffcf77 : 0x91edff;

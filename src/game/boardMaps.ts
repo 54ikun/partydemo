@@ -1,24 +1,18 @@
-import pirate from '../domain/maps/pirate.json';
-import ruins from '../domain/maps/rusty-ruins.json';
+import astral from '../domain/maps/astral.json';
 import { CANNON_KEY_COST, spaceAmount } from '../domain/board-rules.mjs';
 import type { BoardNode, BoardNodeType } from './types';
 
-export type BoardMapId = 'pirate' | 'wreck';
+export type BoardMapId = keyof typeof BOARD_MAPS;
 
 export const BOARD_MAPS = {
-  pirate: {
-    name: '海盗天堂',
-    description: '横穿海湾，搭乘大炮，避开吊机、炸药和血潮。',
-    asset: 'pirate',
-  },
-  wreck: {
-    name: '锈蚀废墟',
-    description: '穿过油池、残骸和废城，在捕兽夹、长矛和沙虫之间争夺圣杯。',
-    asset: 'rusty-ruins',
+  astral: {
+    name: '四季星岛',
+    description: '穿越四季浮岛与云间天桥，收集宝石钥匙，争夺圣杯。',
+    asset: 'astral',
   },
 } as const;
 
-export const sourceMaps = { pirate, wreck: ruins };
+export const sourceMaps = { astral };
 const nodeTypes: BoardNodeType[] = [
   'path', 'start', 'heal', 'heal', 'key', 'key', 'skull', 'item', 'event', 'reaper', 'key', 'graveyard',
 ];
@@ -33,18 +27,15 @@ export function getMapNodeCount(map: BoardMapId): number {
 
 export function createBoardMap(map: BoardMapId) {
   const source = sourceMaps[map];
-  const flood = 'flood' in source ? source.flood : null;
   const nodes = source.nodes.map((origin, id): BoardNode => {
     const [x, y, z] = origin.position;
     const type = nodeTypes[origin.kind];
     const rewardSpace = type === 'key' || type === 'item' || type === 'heal' || type === 'reaper';
     return {
-      id, x, y, z, type,
+      id, x, y: y + .055, z, type,
       name: origin.name,
-      event: origin.event,
-      eventObject: origin.eventObject,
       amount: spaceAmount(origin.kind),
-      isWaterZone: map === 'pirate' && y < -0.3,
+      isWaterZone: false,
       canSpawnChest: type !== 'path' && type !== 'graveyard' && origin.edges.filter(([, transition]) => transition !== 2).length === 1,
       canSpawnWeaponCache: rewardSpace,
       edges: origin.edges.map(([to, transition]) => transition === 2
@@ -52,5 +43,5 @@ export function createBoardMap(map: BoardMapId) {
         : { to, moveType: 'walk' }),
     };
   });
-  return { nodes, flood };
+  return { nodes };
 }

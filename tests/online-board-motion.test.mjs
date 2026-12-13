@@ -15,7 +15,7 @@ function compile(file, require) {
 const spacing = compile('../src/game/boardSpacing.ts', () => THREE);
 const { BoardController } = compile('../src/game/boardController.ts', name => ({
   three: THREE, './boardSpacing': spacing,
-  './diceJumpAnimation': { DICE_JUMP_BLEND: { exit: .16 } },
+  './characterMotions': { DICE_JUMP_BLEND: { exit: .16 } },
   './sound': { sound: { boardDiceJump() {}, boardDicePop() {}, cannonFire() {} } },
 })[name] ?? {});
 
@@ -40,7 +40,7 @@ function setup() {
     localSession: { advance() { assert.fail('联机不得advance'); }, continue() { assert.fail('联机不得continue'); } },
   });
   let board = { order: ['p'], turnSessionId: 'p', players: { p: { nodeId: 0, keys: 35, hp: 30, items: [] } },
-    trace: [0], branchOptions: [], remainingSteps: 3, phase: 'moving', map: 'pirate', generation: 1 };
+    trace: [0], branchOptions: [], remainingSteps: 3, phase: 'moving', map: 'astral', generation: 1 };
   function project(patch = {}) {
     board = structuredClone({ ...board, ...patch });
     controller.authoritativeBoard = board;
@@ -165,7 +165,7 @@ test('房间/代次/地图/小游戏/终局scope变化清动画并对齐，断�
     // 用真实apply入口验证scope，再隔离非本测试目标的场景装载。
     env.controller.leavingTrialRoomId = 'room';
     const room = { lobbyRoomId: 'room', trialGeneration: 1, board: env.board, players: [] };
-    env.controller.onlineMotionScope = 'room:1:pirate::false';
+    env.controller.onlineMotionScope = 'room:1:astral::false';
     if (patch.lobbyRoomId) env.controller.leavingTrialRoomId = patch.lobbyRoomId;
     env.controller.applyOnlineRoom({ ...room, ...patch });
     assert.equal(env.controller.onlineWalks.size, 0); assert.equal(env.controller.onlineMotionSnapshot, null);

@@ -583,7 +583,7 @@ export class UiController {
           <span class="pp-nav-icon">🦴</span>
           <span class="pp-nav-copy">
             <b>骨骼模型检视台</b>
-            <small>预览四款角色的动作与配色</small>
+            <small>预览焦糖的动作与八套配色</small>
           </span>
           <span class="pp-nav-arrow">›</span>
         </button>
@@ -600,7 +600,7 @@ export class UiController {
 
       <div class="pp-menu-footer">
         <div class="pp-meta-line"><span>🏆 图板 / 迷你游戏</span><b>4–8 个席位</b></div>
-        <div class="pp-meta-line"><span>🦴 角色模型</span><b>四款原版角色 · ${tintLabel}</b></div>
+        <div class="pp-meta-line"><span>🦴 角色模型</span><b>焦糖 · ${tintLabel}</b></div>
         <div class="pp-menu-tip">${this.touch ? '点击全局视角 · 单指拖动 · 双指缩放' : '点击全局视角或按 E 切换'}</div>
       </div>
     `;
@@ -1019,12 +1019,8 @@ export class UiController {
       const r = preview.report;
       const animTagMap: Record<string, string> = {
         Idle: '待机',
-        Walk: '棋盘行走',
-        DiceJump: '掷骰跳',
-        Running: '小游戏跑步',
-        Jump: '小游戏跳跃',
-        ShootShotgunAsIdle: '持道具',
-        ShootShotgun: '使用道具',
+        Run: '奔跑', Jumping: '跳跃', FallDown: '倒地', Aiming: '瞄准',
+        MutantPunch: '出拳', Victory: '胜利', Defeated: '落败',
       };
       const clipsHtml =
         r.animationNames.length > 0
@@ -1091,8 +1087,8 @@ export class UiController {
         <h2>🦴 骨骼模型检视与兼容性验证</h2>
       </div>
 
-      <div class="pp-lab-toolbar" role="group" aria-label="原版角色模型">
-        <span>原版角色</span>
+      <div class="pp-lab-toolbar" role="group" aria-label="角色模型">
+        <span>角色模型</span>
         ${originalPresets}
       </div>
 
@@ -1148,7 +1144,8 @@ export class UiController {
     this.titleOverlay.querySelector('#btn-apply-party-model')?.addEventListener('click', () => {
       const model = this.controller.getPreviewState().report?.model;
       if (!model) return;
-      this.partyLobby.setLocalModel(model);
+      const tint = this.controller.getPreviewState().tintColor;
+      this.partyLobby.setLocalModel(model, Math.max(0, CHARACTER_COLOR_SWATCHES.findIndex(sw => sw.colorNum === tint)));
       this.controller.setMenuView('local_lobby');
     });
   }
@@ -1163,6 +1160,10 @@ export class UiController {
         <div class="pp-rule-card">
           <b>🏆 胜利目标</b>
           <p>在棋盘中收集 40 把钥匙并经过金色宝箱即可兑换 1 座圣杯；率先集齐目标圣杯，或在回合结束时总圣杯数最高者加冕总冠军。</p>
+        </div>
+        <div class="pp-rule-card">
+          <b>四季星岛</b>
+          <p>宝石格获得钥匙，加号格回血，减号格受伤。星格可以占领，倒下后从星门复活。</p>
         </div>
         <div class="pp-rule-card">
           <b>💥 道具互殴与掉钥匙</b>

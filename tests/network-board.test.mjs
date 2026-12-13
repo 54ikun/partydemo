@@ -19,7 +19,7 @@ const linear = { nodes: [node(1, [[1, 0]]), node(0, [[2, 0]]), node(4, [[3, 0]])
 test('断线等待掷骰和分岔恢复同席，期限到达清席并取消实验', () => {
   let time = 0;
   const mapData = { nodes: [node(1, [[1, 0], [2, 0]]), node(0, [[0, 0]]), node(0, [[0, 0]])] };
-  const session = createNetworkSession({ maps: { pirate: mapData }, now: () => time, recoveryMs: 100 });
+  const session = createNetworkSession({ maps: { astral: mapData }, now: () => time, recoveryMs: 100 });
   session.join('a', '甲'); session.join('b', '乙');
   assert.equal(session.command('a', 'start_board_trial', {}).ok, true);
   const generation = session.preparation.generation;
@@ -207,7 +207,7 @@ test('零钥匙过滤收费大炮，单条可负担边自动走；无可用边�
   assert.deepEqual(blocked.state.trace, [0]);
 });
 
-for (const [map, filename] of [['pirate', 'pirate.json'], ['wreck', 'rusty-ruins.json']]) {
+for (const [map, filename] of [['astral', 'astral.json']]) {
   test(`真实 ${map} 地图起点、全部邻接和移动方向来自注入 JSON`, () => {
     const mapData = JSON.parse(readFileSync(new URL(`../src/domain/maps/${filename}`, import.meta.url), 'utf8'));
     const start = mapData.nodes.findIndex((entry) => entry.kind === 1);

@@ -47,15 +47,15 @@ npm run dev:lan
 
 2026-12-06 客户端加载收尾：小游戏异步 import/角色 ready 增加控制器释放和比赛请求代次隔离，避免退出后迟到回调污染新会话；插件加载失败保留注册记录，支持后续按 ID 重试。模块下载失败能否在同页再次真正下载仍受浏览器模块缓存行为影响，须真机断网恢复验证；不是服务端崩溃续局能力。
 
-### Blender 慢跑动作接入（2026-12-06）
+### 四季星岛与焦糖（2026-12-13）
 
-- 共享动作源为 `public/assets/characters/pummel-original/googley-jog-preview.glb` 的 `Jog_InPlace`，不是角色外观替换。`originalMotions.ts` 缓存加载，`jogAnimation.ts` 按真实骨架映射，`assetSlots.ts` 在每个 SkeletonUtils 克隆实例上将 `walk/run` 绑定到慢跑；棋盘单机/联机及碎块、炮圈共用。四角色原模型、旧动作和 idle/jump/fall/victory 保留，预览也保留旧动作。
-- GLTFLoader 将 `mixamorig:Hips` 规范为 `mixamorigHips`；四角色均为同层级 41 骨架、米制局部绑定姿态，Hips rest Y 为 `0.8409444093704224`。适配器检查局部位置/旋转/缩放/父节点，不匹配则拒绝绑定，不能假定任意新角色都兼容。
-- 源关键帧时间为 1/30～25/30 秒，去除起始偏移后循环为 **0.8 秒**。`walkRate` 的接口语义仍为可见移动速度 / **2.55 单位每秒**，直接作用一次，不叠加旧 run 的 1.3 倍率；联机棋盘按实际可见位移计算。此基准是兼容现有代码的步频标定，不是已验证的脚底无滑动距离。
-- glTF `Hips.position` 是绝对局部米值，不能再乘 0.01 或当作增量叠加。仅保留相对源 rest 的垂直起伏并加到目标 rest，水平分量固定目标 rest；不播放骨架外根节点位移，角色权威位置仍由现有代码控制。未改写 GLB、blend 或 motions.json。
-- 请求/解析失败打印带资源路径的 `[JogMotion:...]` 错误；角色绑定失败再包含角色 ID，明确提示使用旧动作。实例 `userData.locomotion` 为 `Jog_InPlace` 或 `legacy-fallback`，不是静默成功。共享请求失败缓存降级结果，修复资源后须刷新页面重试。
-- 定向验证：`node --test tests/jog-animation.test.mjs tests/minigame-presentation.test.mjs tests/online-board-motion.test.mjs`。新测试使用真实 GLB 的 GLTFLoader（仅跳过纹理），四角色真实蒙皮克隆各绑定 41 个旋转轨道与 1 个髋骨轨道，检查五循环、首尾闭合、髋骨高度/无水平漂移、异常姿态拒绝；另覆盖已有状态映射及棋盘/小游戏投影。`npm run build` 包含 typecheck。
-- **未验收**：本轮不运行全量、截图、浏览器或真机；WebGL 蒙皮观感、脚滑/穿插、交叉淡入淡出视觉效果、手机加载耗时与真实多人网络需试玩确认。Node 骨架测试不等于这些已通过。生产构建仍有 Three.js 分包体积提示。
+当前版本使用项目作者提供的一张棋盘、一个蒙皮角色、八套材质配色与八段动作。旧地图和角色已移出运行资源。下文阶段记录中提到的旧版地图、机关、动作和存档兼容性只适用于历史版本。
+
+- `public/assets/models/Character.glb`：焦糖，21 根骨骼。`configs/colors.json` 的每套配色对应六种材质，顺序决定大厅的颜色编号。检视台可预览八段动作并应用配色。
+- `public/assets/animations/`：Idle、Run、Jumping、FallDown、Aiming、MutantPunch、Victory、Defeated。`src/game/characterMotions.ts` 负责绑定、去掉水平根位移，以及从 Jumping 分离掷骰、起跳、下落和落地姿态。竞技场内的跳跃高度仍由固定步长模拟控制。
+- `public/assets/maps/astral.glb` 是资源包中的 `maps/scene.glb`，`src/domain/maps/board.json` 保存配套路网。更换这对文件后运行 `npm run assets:mobile`，核对 GLB 空间编号、GUID、位置与有向连通性，生成 `astral.mobile.glb` 和客户端与独立服务端共用的 `src/domain/maps/astral.json`。大厅封面为 `public/assets/maps/astral.webp`。
+- 四季星岛共 178 格，以 `next` 的 GUID 顺序决定路线，按 `marker` 映射格子：宝石得钥匙、加号回血、减号受伤、星格占领、星门复活。分岔格按现有路口规则不扣步。补给和宝箱仍由游戏布置。
+- 单机检查点使用 `party-checkpoint-astral-v1`。旧地图坐标不通用，因此不读取或覆盖旧存档。更新联机版本时需同时重启独立服务端并刷新所有客户端。
 
 ## 开发命令
 
@@ -63,7 +63,7 @@ npm run dev:lan
 - `npm run check`：全部 Node 测试（含资源完整性、规则与网络集成）+ TypeScript 严格类型检查 + 生产构建。
 - `npm run preview`：查看已经构建的 dist。
 - `npm run test:smoke`：真实输入浏览器检查；先运行开发服务，默认本机 Edge、1280×720。支持 `GAME_URL`、`BROWSER_CHANNEL` 环境变量。截图保存到 test-results，不提交截图。
-- `node tools/smoke-maps.mjs` 验证两张原版棋盘载入、掷骰分岔、大炮、血潮、沙虫、死亡复活和旧存档迁移。截图保存至 `test-results/`。
+- `node tools/smoke-maps.mjs` 验证四季星岛八人开局、全局视角、分岔、存档恢复、星格和开箱。截图保存至 `test-results/`。
 - `node tools/smoke-touch.mjs` 在手机尺寸下验证横竖屏、单指拖动、双指缩放、画质设置保存、触屏分岔和小游戏触控。
 
 ## 模块导航
@@ -76,11 +76,11 @@ npm run dev:lan
 - `src/infrastructure/assets/`：标准 GLTFLoader 适配；模型加载不再需要平台压缩纹理服务。
 - `src/display/`：已有尺寸和 UI 层适配。
 - `src/multiplayer/`：可选旧 Craft 联机适配，默认禁用。
-- `ds/`：原联机服务源码与大厅规则兼容入口，仅作后续接线参考，不随本地 Vite 自动启动。
+- `ds/`：`standalone.mjs` 为当前独立联机服务，`main.mjs` 是旧平台入口。服务端不随本地 Vite 自动启动。
 - `configs/game.json`：原基础玩法配置；大厅选定的回合/奖杯等规则在开始对局时覆盖这些默认值。
-- `configs/assets.json`：四款角色模型与可选道具槽位。空道具槽采用程序生成的模型。
-- `public/assets/characters/pummel-original/`：大眼、豆眼、纽扣眼和护目镜的蒙皮 GLB。替换文件时在 `configs/assets.json` 对应四个角色槽位维护路径。游戏通过 `src/game/lobbyCharacter.ts` 在大厅、棋盘和迷你游戏实例化同一套角色。
-- `public/assets/maps/` 存放两张棋盘的场景 GLB 和大厅封面。`src/domain/maps/` 存放原场景的节点名称、坐标、邻接方向和机关绑定。`src/game/boardMaps.ts` 将导出数据接到单机棋盘。
+- `configs/assets.json`：焦糖模型与可选道具路径。空道具槽采用程序生成的模型。
+- `src/game/lobbyCharacter.ts`：大厅、棋盘和小游戏共用的角色实例及配饰。
+- `src/game/boardMaps.ts`：将地图数据转换成棋盘节点并提供场景和封面路径。
 - `vendor/lightgame/`：保留的原资源路径兼容工具，来源是原工程；不作为新增玩法依赖。
 - `tests/`：不需要 WebGL 的 Node 内置测试。
 
@@ -110,7 +110,7 @@ npm run dev:lan
 
 ## 功能与限制
 
-保留单机大厅、AI、棋盘道具与回合、两种 3D 小游戏、角色外观及动画检视、领奖台和浏览器本机存档。单机大厅可选原版海盗天堂和锈蚀废墟。`maxPlayers` 是房间容量，不是开局必须满额：容量选项仍为4–8，默认8；至少2名入座玩家即可单机开局（真人+AI可计，至少1名真人且真人在线），站立成员不计，不额外要求大厅「就绪」。未满员对局仍支持整轮检查点存档/恢复，空席不生成参赛者。
+保留单机大厅、AI、棋盘道具与回合、两种 3D 小游戏、角色外观及动画检视、领奖台和浏览器本机存档。单机与独立联机共用四季星岛。`maxPlayers` 是房间容量，不是开局必须满额：容量选项仍为4–8，默认8；至少2名入座玩家即可单机开局（真人+AI可计，至少1名真人且真人在线），站立成员不计，不额外要求大厅「就绪」。未满员对局仍支持整轮检查点存档/恢复，空席不生成参赛者。
 
 走到岔路时，点击棋盘上的数字标记，也可按对应数字键。金色虚线标出通向宝箱的推荐路线。点击「全局视角」或按 E 切换镜头。手机用单指拖动、双指缩放地图，小游戏使用左下角方向键和右下角跳跃键。电脑可拖动棋盘或用方向键、WASD 平移，滚轮缩放。
 
@@ -126,7 +126,7 @@ npm run dev:lan
 
 旧 Craft 联机适配与 `ds/main.mjs` 仅保留参考；只有 `VITE_ENABLE_CRAFT_ONLINE=true` 才使用该链路，独立大厅不伪造 Craft runtime 或平台连接票。旧 DS 规则与当前棋盘和小游戏不一致，不作为当前玩法服务端。
 
-第二阶段核心：`src/domain/network-board.mjs` 提供与 DOM/Three.js/Colyseus 无关的移动状态机和可注入随机/时钟，`network-session.mjs` 编排大厅及实验生命周期，`BoardController` 只投影快照并转发操作，不运行本地 AI/计时/格子结算。快照增加 `board.version=1`，旧大厅协议保持版本 1。`npm run test:network-board` 在服务已启动时验证两张地图双窗口掷骰、分岔和落点一致。
+第二阶段核心：`src/domain/network-board.mjs` 提供与 DOM/Three.js/Colyseus 无关的移动状态机和可注入随机/时钟，`network-session.mjs` 编排大厅及实验生命周期，`BoardController` 只投影快照并转发操作，不运行本地 AI/计时/格子结算。快照增加 `board.version=1`，旧大厅协议保持版本 1。`npm run test:network-board` 在服务已启动时验证四季星岛双窗口准备、重连及首个回合状态一致。
 
 后续切片：将纯核心扩展为与单机共用的完整回合模型，再迁移格子、道具和机关，处理宝箱/死神/大炮等中途选择与落点结算；随后拆出加农炮圈与碎裂方块的纯模拟，接入服务端固定步长与客户端表现。每个切片保持原单机回归通过，再开放对应联机能力。
 
@@ -274,7 +274,7 @@ npm run dev:lan
 
 继续按行为测试保护下的垂直切片拆出棋盘回合状态机、道具系统、存档 schema 与视图投影；再决定独立联机的权威规则模型。不要在没有回归测试时一次性替换整个渲染器或 UI 框架。
 
-## 素材来源
+## 历史素材来源（以下角色和地图均已停用）
 
 四款原版角色来自本机《揍击派对》`sharedassets0.assets`。大眼、豆眼、纽扣眼、护目镜的资源 ID 分别为 128、155、118、122。GLB 保留网格、UV、41 根骨骼和蒙皮。身体材质标为 `body`，方便独立换阵营色。原游戏的专用眼睛着色效果未转换。
 

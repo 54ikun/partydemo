@@ -4,8 +4,7 @@ import { createNetworkSession } from '../src/domain/network-session.mjs';
 const gameConfig = JSON.parse(readFileSync(new URL('../configs/game.json', import.meta.url), 'utf8'));
 const diceRules = { minDice: Number(gameConfig.minDice ?? 2), maxDice: Number(gameConfig.maxDice ?? 8) };
 
-const maps = Object.fromEntries([['pirate', 'pirate'], ['wreck', 'rusty-ruins']].map(([id, file]) =>
-  [id, JSON.parse(readFileSync(new URL(`../src/domain/maps/${file}.json`, import.meta.url), 'utf8'))]));
+const maps = { astral: JSON.parse(readFileSync(new URL('../src/domain/maps/astral.json', import.meta.url), 'utf8')) };
 import { Room, Server, matchMaker, ServerError } from '@colyseus/core';
 import { WebSocketTransport } from '@colyseus/ws-transport';
 import { randomBytes } from 'node:crypto';

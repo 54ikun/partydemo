@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core';
 const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
 const errors = [];
 try {
-  for (const map of ['pirate', 'wreck']) {
+  for (const map of ['astral']) {
     const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
     try {
       const pages = await Promise.all(contexts.map(context => context.newPage()));
@@ -25,7 +25,7 @@ try {
       const [a, b] = pages;
       await a.locator('#btn-create-room').click();
       await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.inOnlineRoom);
-      await a.locator('[data-rule="map"]').selectOption(map);
+      assert.equal(await a.locator('[data-rule="map"]').inputValue(), map);
       await b.locator('#btn-refresh-rooms').click();
       const roomId = await a.evaluate(() => {
         const sockets = window.__B_NETWORK_SOCKETS__.filter(socket => socket.url.includes('sessionId='));
@@ -42,9 +42,9 @@ try {
       assert.equal(await b.locator('#invite-room-code').inputValue(), roomId);
       await b.locator('#btn-join-code').click();
       await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.lobby.occupied === 2);
-      if (map === 'pirate') {
+      {
         await b.route('**/assets/maps/*.glb', route => route.fulfill({ status: 503, body: 'B阶段测试资源失败' }));
-        await a.locator(process.env.C1 ? '[data-pl="board-turns"]' : '[data-pl="board-trial"]').click();
+        await a.locator('[data-pl="start"]').click();
         await a.waitForFunction(() => document.querySelector('#network-status')?.textContent?.includes('加载失败')).catch(async error => {
           console.log(JSON.stringify(await Promise.all(pages.map(page => page.evaluate(() => ({ status: document.querySelector('#network-status')?.textContent, game: window.__GAME_PROBE__?.snapshot().game }))))));
           throw error;
@@ -57,7 +57,7 @@ try {
         let cancelRequested;
         const cancelRequest = new Promise(resolve => { cancelRequested = resolve; });
         await b.route('**/assets/maps/*.glb', async route => { cancelRequested(); await cancelHeld; await route.continue().catch(() => {}); });
-        await a.locator(process.env.C1 ? '[data-pl="board-turns"]' : '[data-pl="board-trial"]').click();
+        await a.locator('[data-pl="start"]').click();
         await cancelRequest;
         const stableButton = await a.locator('#btn-network-exit').elementHandle();
         const bounds = await stableButton.boundingBox();
@@ -75,7 +75,7 @@ try {
       let downloadRequested;
       const requested = new Promise(resolve => { downloadRequested = resolve; });
       await b.route('**/assets/maps/*.glb', async route => { downloadRequested(); await heldDownload; await route.continue().catch(() => {}); });
-      await a.locator(process.env.C1 ? '[data-pl="board-turns"]' : '[data-pl="board-trial"]').click();
+      await a.locator('[data-pl="start"]').click();
       await requested;
       await a.locator('#network-status').getByText(/地图准备/).waitFor();
       assert.notEqual(await a.evaluate(() => window.__GAME_PROBE__.snapshot().game.phase), 'board_turn');
@@ -97,55 +97,23 @@ try {
       });
       await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.turnStep === 'action_choice');
       assert.deepEqual(await a.evaluate(() => window.__GAME_PROBE__.snapshot().game.players.map(player => player.nodeId)), beforeReconnect);
-      if (process.env.C1) {
-        for (let turn = 0; turn < 6; turn++) {
-          await a.waitForFunction(turn => window.__GAME_PROBE__.snapshot().game.boardTrial?.completedTurns === turn, turn);
-          const board = await a.evaluate(() => window.__GAME_PROBE__.snapshot().game.boardTrial);
-          const actor = pages[board.order.indexOf(board.turnSessionId)];
-          await actor.locator('#btn-roll-dice').click();
-          for (let event = 0; event < 100; event++) {
-            const current = await a.evaluate(() => window.__GAME_PROBE__.snapshot().game.boardTrial);
-            if (current.completedTurns > turn) break;
-            if (current.phase === 'branch_choice') await actor.keyboard.press('1');
-            if (['chest_choice','cannon_choice','reaper_choice'].includes(current.phase)) await actor.locator('[data-board-choice]').first().click();
-            await a.waitForFunction(revision => window.__GAME_PROBE__.snapshot().game.boardTrial.revision > revision, current.revision);
-          }
-          await Promise.all(pages.map(page => page.waitForFunction(turn => window.__GAME_PROBE__.snapshot().game.boardTrial.completedTurns === turn + 1, turn)));
-          const shared = await Promise.all(pages.map(page => page.evaluate(() => window.__GAME_PROBE__.snapshot().game.boardTrial)));
-          assert.deepEqual(shared[0], shared[1]);
-          assert.equal(shared[0].turnSessionId, shared[0].order[(turn+1)%2]);
-        }
-        await a.locator('#btn-back-home').click();
-        await b.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'title');
-        console.log(JSON.stringify({ map, c1CompletedTurns: 6, errors }));
-        continue;
-      }
       await b.keyboard.press('Space');
       await a.locator('#btn-roll-dice').click();
-      // The real maps branch at their start node; the authority must pause for a choice.
-      await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.turnStep === 'branch_choice');
-      await a.keyboard.press('1');
-      await a.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.lastDiceValue > 0);
-      // Continue legitimate server-offered branches until the explicit stop at landing.
-      for (let step = 0; step < 30; step++) {
-        const state = await a.evaluate(() => window.__GAME_PROBE__.snapshot().game);
-        if (state.turnStep === 'branch_choice') await a.keyboard.press('1');
-        if (state.remainingSteps === 0 && state.lastDiceValue > 0) break;
-        await a.waitForFunction(previous => {
-          const state = window.__GAME_PROBE__.snapshot().game;
-          return state.turnStep === 'branch_choice' || state.remainingSteps !== previous;
-        }, state.remainingSteps, { timeout: 10000 });
+      for (let step = 0; step < 40; step++) {
+        const current = await a.evaluate(() => window.__GAME_PROBE__.snapshot().game.boardTrial);
+        if (current.completedTurns > 0) break;
+        if (current.phase === 'branch_choice') await a.keyboard.press('1');
+        if (['chest_choice','reaper_choice'].includes(current.phase)) await a.locator('[data-board-choice]').first().click();
+        await a.waitForFunction(revision => window.__GAME_PROBE__.snapshot().game.boardTrial.revision > revision, current.revision);
       }
-      await Promise.all(pages.map(page => page.waitForFunction(() => {
-        const state = window.__GAME_PROBE__.snapshot().game;
-        return state.lastDiceValue > 0 && state.remainingSteps === 0;
-      })));
-      const states = await Promise.all(pages.map(page => page.evaluate(() => window.__GAME_PROBE__.snapshot().game)));
-      assert.deepEqual(states[0].players.map(player => player.nodeId), states[1].players.map(player => player.nodeId));
-      assert.equal(states[0].lastDiceValue, states[1].lastDiceValue);
+      await Promise.all(pages.map(page => page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.boardTrial.completedTurns === 1)));
+      const shared = await Promise.all(pages.map(page => page.evaluate(() => window.__GAME_PROBE__.snapshot().game.boardTrial)));
+      assert.deepEqual(shared[0], shared[1]);
+      assert.equal(shared[0].map, map);
+      assert.equal(shared[0].turnSessionId, shared[0].order[1]);
       await a.locator('#btn-back-home').click();
       await b.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'title');
-      console.log(JSON.stringify({ map, sharedNodes: states[0].players.map(player => player.nodeId), dice: states[0].lastDiceValue, exitCancelsTrial: true, errors }));
+      console.log(JSON.stringify({ map, sharedTurns: shared[0].completedTurns, errors }));
     } finally { await Promise.all(contexts.map(context => context.close())); }
   }
   assert.deepEqual(errors, []);

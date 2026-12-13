@@ -24,7 +24,7 @@ try {
   let attempt = 0;
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  await page.route('**/maps/pirate.mobile.glb', async route => {
+  await page.route('**/maps/astral.mobile.glb', async route => {
     attempt++;
     if (attempt === 1) return route.fulfill({ status: 503, body: '测试失败' });
     if (attempt === 2) { await held; return route.continue().catch(() => {}); }
@@ -41,7 +41,7 @@ try {
   await page.getByRole('button', { name: /单机.*进入本地大厅/ }).tap();
   await page.locator('[data-pl="start"]').tap();
   await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn', null, { timeout: 90000 });
-  assert.equal(requests.some(url => /maps\/(pirate\.glb|rusty-ruins.*\.glb)/.test(url)), false);
+  assert.equal(requests.some(url => /maps\/astral\.glb/.test(url)), false);
   assert.equal((await capture()).graphics.pixelRatio, .9);
   await page.setViewportSize({ width: 780, height: 412 });
   await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().viewport.orientation === 'landscape');
@@ -72,14 +72,14 @@ try {
   await second.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   await second.getByRole('button', { name: /单机.*进入本地大厅/ }).tap();
   await second.locator('[data-rule="maxPlayers"]').selectOption('4');
-  await second.locator('[data-rule="map"]').selectOption('wreck');
+  assert.equal(await second.locator('[data-rule="map"]').inputValue(), 'astral');
   for (let i = 0; i < 3; i++) await second.locator('[data-pl="add"]').tap();
   await second.locator('[data-pl="ready"]').tap();
   await second.locator('[data-pl="start"]').tap();
   await second.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn', null, { timeout: 90000 });
   assert.equal(secondMaps.length, 1);
-  assert.match(secondMaps[0], /rusty-ruins\.mobile\.glb/);
-  await second.screenshot({ path: 'test-results/stage-a-mobile-wreck.png' });
+  assert.match(secondMaps[0], /astral\.mobile\.glb/);
+  await second.screenshot({ path: 'test-results/stage-a-mobile-astral.png' });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ result: '阶段 A 移动模拟回归通过', attempt, mapRequests: requests.filter(url => /maps\/.*glb/.test(url)), lifecycle: (await capture()).lifecycle, errors }, null, 2));
 } finally { await browser.close(); }

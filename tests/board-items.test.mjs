@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createBoardTurns, applyTurnsCommand, advanceTurns } from '../src/domain/board-turns.mjs';
 import { ITEM_RULES, useItem, preTurn, landExtension, roundExtensions, collectAt } from '../src/domain/board-items.mjs';
-const maps = Object.fromEntries(['pirate','wreck'].map(id => [id, JSON.parse(readFileSync(new URL(`../src/domain/maps/${id === 'wreck' ? 'rusty-ruins' : id}.json`, import.meta.url)))]));
-function fixture(map = 'pirate') {
+const maps = { astral: JSON.parse(readFileSync(new URL('../src/domain/maps/astral.json', import.meta.url))) };
+function fixture(map = 'astral') {
   let time = 100;
   const deps = { mapData: maps[map], now: () => time, random: () => 0.25 };
   const state = createBoardTurns({ ...deps, map, generation: 1, c2: true, players: [{sessionId:'a',slot:0},{sessionId:'b',slot:1}] });
   return { state, deps, time: n => { time = n; } };
 }
-for (const map of ['pirate','wreck']) test(`C2 ${map} 八种道具共享核心、库存与窗口原子性`, () => {
+for (const map of Object.keys(maps)) test(`C2 ${map} 八种道具共享核心、库存与窗口原子性`, () => {
   for (const item of Object.keys(ITEM_RULES)) {
     const {state:s,deps} = fixture(map);
     s.players.a.items = [item];
@@ -52,7 +52,8 @@ test('仙人掌抵挡伤害/交换/污染，使用其他道具脱盾，污染锁
 });
 test('回合前污染与血潮合并后沙虫独立伤害，整轮衰减和补给重生', () => {
   const {state:s,deps} = fixture();
-  s.players.a.nodeId=maps.pirate.nodes.findIndex(n=>n.position[1]<-0.3);
+  deps.mapData = structuredClone(deps.mapData);
+  deps.mapData.nodes[s.players.a.nodeId].position[1] = -1;
   s.players.a.nukeTurns=2; s.players.a.hasCactus=true; s.bloodTideTurns=2; s.wormTurns=1;
   const events=preTurn(s,'a',deps);
   assert.equal(events.length,2); assert.equal(events[0].result.blocked,true); assert.equal(events[1].result.damage,5);
@@ -63,21 +64,24 @@ test('回合前污染与血潮合并后沙虫独立伤害，整轮衰减和补�
   assert.equal(s.players.a.items.length,1); assert.equal(s.weaponCacheRespawnTurns,3);
   collectAt(s,'a',cache,deps.random); assert.equal(s.players.a.items.length,1);
 });
-test('两图事件触发一次、道具发放及宝箱抑制底格', () => {
-  for (const map of ['pirate','wreck']) {
-    const {state:s,deps,time} = fixture(map);
-    s.players.a.nodeId=maps[map].nodes.findIndex(n=>n.kind===8);
+test('模拟事件触发一次、道具发放及宝箱抑制底格', () => {
+  for (const event of ['PirateMapMainBoardEvent','PostApoclypseMapEvent']) {
+    const {state:s,deps,time} = fixture();
+    deps.mapData = structuredClone(deps.mapData);
+    Object.assign(deps.mapData.nodes[0], {kind:8, event});
+    deps.mapData.nodes[1].kind=7;
+    s.players.a.nodeId=0;
     const first=landExtension(s,'a',deps), hp=s.players.a.hp;
     landExtension(s,'a',deps); assert.equal(s.players.a.hp,hp);
-    assert.equal(first.events.length,map==='wreck'?1:0);
-    s.players.a.nodeId=maps[map].nodes.findIndex(n=>n.kind===7);
+    assert.equal(first.events.length,event==='PostApoclypseMapEvent'?1:0);
+    s.players.a.nodeId=1;
     landExtension(s,'a',deps); assert.equal(s.players.a.items.length,1);
     s.chestNodeId=s.players.a.nodeId; s.remainingSteps=0; s.phase='moving'; s.stage='depart'; s.window=null; s.nextStepAt=0;
     time(500); advanceTurns(s,deps); assert.equal(s.players.a.items.length,1);
   }
 });
 test('权威轮转只结算一次回合前机制，断线窗口等待，超时不重复伤害', () => {
-  const {state:s,deps,time}=fixture('wreck');
+  const {state:s,deps,time}=fixture();
   s.players.b.nukeTurns=2; s.wormTurns=1;
   s.phase='landing_pending'; s.window=null; s.nextStepAt=200;
   time(200); assert.equal(advanceTurns(s,deps),true);

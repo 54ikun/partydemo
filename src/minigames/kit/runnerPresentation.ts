@@ -1,6 +1,6 @@
 import type { CharacterMotion } from '../sdk';
 import type { Runner } from './runner';
-import { LAND_TIME } from '../../game/diceJumpAnimation';
+import { LAND_TIME } from '../../game/characterMotions';
 
 interface Pose {
   tick: number;

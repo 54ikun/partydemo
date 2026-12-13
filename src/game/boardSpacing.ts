@@ -1,7 +1,7 @@
 import { CubicBezierCurve3, QuadraticBezierCurve3, Vector3 } from 'three';
 
 // Clearance between players' feet, including room for the arms during a normal stride.
-export const PLAYER_SPACING = 1.12;
+export const PLAYER_SPACING = 1.40;
 
 function distanceXZ(a: Vector3, b: Vector3): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
@@ -47,7 +47,7 @@ export function findBoardSlot(center: Vector3, occupied: Vector3[]): Vector3 {
     // Keep half of the formation open so the player in the middle can leave.
     const divisions = row * 3;
     for (let i = 0; i <= divisions; i++) {
-      const angle = i * Math.PI / divisions - 0.7;
+      const angle = Math.PI + (i % 2 ? divisions - (i - 1) / 2 : i / 2) * Math.PI / divisions;
       const spot = new Vector3(center.x + Math.cos(angle) * radius, center.y, center.z + Math.sin(angle) * radius);
       if (clear(spot)) return spot;
     }

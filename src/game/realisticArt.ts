@@ -43,11 +43,9 @@ export interface BoardVisualHandles {
   weaponCacheGroup: THREE.Group;
   podiumGroup: THREE.Group;
   fxGroup: THREE.Group;
-  updateVisuals(time: number, bloodTide: boolean): void;
+  updateVisuals(time: number, overview: boolean): void;
   setReaperTileColor(nodeId: number, ownerColorHex: string | null): void;
   updatePathGuide(nodeIds: number[]): void;
-  playCrane(name: string, time: number): void;
-  playWorm(position: THREE.Vector3, time: number): void;
   dispose?(): void;
 }
 
@@ -560,29 +558,7 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
   const placements = graph.nodes.flatMap((node) => node.edges
     .filter((edge) => edge.moveType === 'walk')
     .map((edge) => ({ node, target: graph.getNode(edge.to) })));
-  const arrows = new THREE.InstancedMesh(
-    new THREE.ShapeGeometry(new THREE.Shape([
-      new THREE.Vector2(-0.16, -0.2),
-      new THREE.Vector2(0.16, -0.2),
-      new THREE.Vector2(0, 0.22),
-    ])),
-    new THREE.MeshBasicMaterial({ color: graph.map === 'pirate' ? 0xf1ca84 : 0xe7c18a, side: THREE.DoubleSide }),
-    placements.length,
-  );
-  const arrow = new THREE.Object3D();
-  arrow.rotation.order = 'YXZ';
-  arrow.rotation.x = -Math.PI / 2;
-  placements.forEach(({ node, target }, index) => {
-    arrow.position.set((node.x + target.x) / 2, (node.y + target.y) / 2 + 0.12, (node.z + target.z) / 2);
-    arrow.rotation.y = -Math.atan2(target.x - node.x, node.z - target.z);
-    arrow.updateMatrix();
-    arrows.setMatrixAt(index, arrow.matrix);
-  });
-  arrows.computeBoundingSphere();
-  boardGroup.add(arrows);
-
-  const tileIcons = makeTileIcons(graph);
-  boardGroup.add(tileIcons);
+  // The GLB includes the glyphs and one-way chevrons for each route.
   const claimGeometry = new THREE.RingGeometry(0.78, 0.96, 32);
   claimGeometry.rotateX(-Math.PI / 2);
   const claimedTiles = new Map<number, THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>>();
@@ -601,15 +577,7 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
   boardGroup.add(guide);
 
   let disposed = false;
-  let tideProgress = 0;
-  let lastUpdate = 0;
-  let tidalWater: THREE.Object3D | undefined;
-  let worm: THREE.Object3D | undefined;
-  let wormStarted = -Infinity;
-  const wormTarget = new THREE.Vector3();
-  const waterMaterials = new Set<THREE.MeshStandardMaterial>();
-  const waterBlue = new THREE.Color(0x27aeb8);
-  const waterRed = new THREE.Color(0xa81c26);
+  let startFlags: THREE.Object3D | undefined;
   const mobile = matchMedia('(pointer: coarse)').matches;
   const url = boardAssetUrl(graph.map, 'glb').replace(/\.glb$/, mobile ? '.mobile.glb' : '.glb');
   const ready = (async () => {
@@ -627,37 +595,14 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
       return;
     }
     stage.add(built);
-    tidalWater = built.getObjectByName('TidalWater');
-    worm = built.getObjectByName('SandWorm');
-    if (worm) {
-      worm.visible = false;
-      const size = new THREE.Box3().setFromObject(worm).getSize(new THREE.Vector3());
-      worm.scale.setScalar(4 / Math.max(size.x, size.y, size.z));
-    }
-    built.traverse((object) => {
+    startFlags = built.getObjectByName('Checkered_start_flags');
+    if (startFlags) startFlags.visible = false;
+    built.traverse(object => {
       if (!(object instanceof THREE.Mesh)) return;
       object.receiveShadow = true;
-    });
-    if (graph.map === 'wreck') {
-      built.getObjectByName('Environment')?.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        // GLTFLoader splits the exported material batches into separate meshes.
-        // Exclude oil, glass and fades so they do not cast solid silhouettes.
-        const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
-        object.castShadow = materials.every(mat => !mat.transparent && !/oil|glass|fade/i.test(mat.name));
-      });
-    }
-    tidalWater?.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material];
-      for (const material of materials) {
-        if (material instanceof THREE.MeshStandardMaterial && /water/i.test(material.name)) {
-          waterMaterials.add(material);
-        }
-      }
+      object.castShadow = !object.name.startsWith('Space_') && !object.name.startsWith('Cirrus');
     });
   });
-  const cranes = new Map<string, number>();
 
   return {
     ready: Promise.all([ready, ...slotHandles.map((handle) => handle.ready)]),
@@ -666,32 +611,8 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
     weaponCacheGroup,
     podiumGroup,
     fxGroup,
-    updateVisuals(time, bloodTide) {
-      const dt = Math.max(0, Math.min(time - lastUpdate, 0.1));
-      lastUpdate = time;
-      if (tidalWater) {
-        const direction = bloodTide ? 1 : -1;
-        tideProgress = THREE.MathUtils.clamp(tideProgress + dt * direction / graph.riseSeconds, 0, 1);
-        tidalWater.position.y = tideProgress * graph.waterRise;
-        for (const water of waterMaterials) water.color.copy(waterBlue).lerp(waterRed, tideProgress);
-      }
-
-      for (const [name, started] of cranes) {
-        const crane = stage.getObjectByName(name);
-        const t = time - started;
-        if (crane) crane.position.y = t < 1.3 ? -0.6 * Math.sin(t / 1.3 * Math.PI) : 0;
-        if (t >= 1.3) cranes.delete(name);
-      }
-      if (worm) {
-        const t = (time - wormStarted) / 1.1;
-        worm.visible = t >= 0 && t < 1;
-        if (worm.visible) {
-          const rise = Math.sin(Math.PI * t);
-          worm.position.copy(wormTarget);
-          worm.position.y += -2.2 + rise * 2.4;
-          worm.rotation.x = -0.38 * rise;
-        }
-      }
+    updateVisuals(time, overview) {
+      if (startFlags) startFlags.visible = overview;
 
       for (const [index, crown] of swayPalms.entries()) {
         crown.rotation.z = Math.sin(time * 1.45 + index * 1.1) * 0.065;
@@ -742,19 +663,9 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
       guide.count = count;
       guide.instanceMatrix.needsUpdate = true;
     },
-    playCrane(name, time) {
-      cranes.set(name, time);
-    },
-    playWorm(position, time) {
-      wormTarget.copy(position);
-      wormStarted = time;
-    },
     dispose() {
       disposed = true;
       disposeMapAsset(stage);
-      disposeMapAsset(tileIcons);
-      arrows.geometry.dispose();
-      arrows.material.dispose();
       claimGeometry.dispose();
       for (const ring of claimedTiles.values()) ring.material.dispose();
       guide.dispose();
@@ -765,43 +676,6 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
   };
 }
 
-function makeTileIcons(graph: BoardGraph): THREE.Group {
-  const group = new THREE.Group();
-  const appearances = {
-    start: ['▲', '#2a614f'],
-    key: ['◆', '#835116'],
-    heal: ['✚', '#27784b'],
-    item: ['■', '#285a90'],
-    skull: ['×', '#973129'],
-    event: ['!', '#793795'],
-    reaper: ['♟', '#333652'],
-  } as const;
-  const marker = new THREE.Object3D();
-  marker.rotation.x = -Math.PI / 2;
-  for (const [type, [glyph, color]] of Object.entries(appearances)) {
-    const nodes = graph.nodes.filter((node) => node.type === type);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 64;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = color;
-    ctx.font = 'bold 49px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(glyph, 32, 33);
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
-    const icons = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.08, 1.08),
-      new THREE.MeshBasicMaterial({ map, alphaTest: 0.35, toneMapped: false }), nodes.length);
-    nodes.forEach((node, index) => {
-      marker.position.set(node.x, node.y + 0.075, node.z);
-      marker.updateMatrix();
-      icons.setMatrixAt(index, marker.matrix);
-    });
-    icons.computeBoundingSphere();
-    group.add(icons);
-  }
-  return group;
-}
 
 function disposeMapAsset(root: THREE.Object3D): void {
   const disposed = new Set<THREE.Texture>();

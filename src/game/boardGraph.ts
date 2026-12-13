@@ -5,15 +5,11 @@ import { pickChest, pickRespawn } from '../domain/board-rules.mjs';
 export class BoardGraph {
   public readonly nodes: BoardNode[];
   public readonly startNode: BoardNode;
-  public readonly waterRise: number;
-  public readonly riseSeconds: number;
   private readonly byId = new Map<number, BoardNode>();
 
-  constructor(public readonly map: BoardMapId = 'pirate') {
-    const { nodes, flood } = createBoardMap(map);
+  constructor(public readonly map: BoardMapId = 'astral') {
+    const { nodes } = createBoardMap(map);
     this.startNode = nodes.find((node) => node.type === 'start')!;
-    this.waterRise = flood?.height ?? 0;
-    this.riseSeconds = flood?.seconds ?? 1;
     this.nodes = nodes;
     for (const n of nodes) {
       this.byId.set(n.id, n);

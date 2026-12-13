@@ -7,7 +7,7 @@ import type { CharacterRig } from '../game/lobbyCharacter';
 import type { RealisticTextureBank } from '../game/pbrTextures';
 
 export type { CharacterRig } from '../game/lobbyCharacter';
-export type { CharacterMotion } from '../game/originalMotions';
+export type { CharacterMotion } from '../game/characterMotions';
 
 /** 一名玩家在一帧内的操作意图。本机按键、AI 或将来的网络输入都归一为该结构。 */
 export interface MinigameIntent {

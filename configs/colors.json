@@ -1,0 +1,10 @@
+{
+  "default": { "Caramel": "#E78737", "Custard": "#FFF1C4", "Cocoa": "#3E2017", "Ink": "#1B1111", "Espresso": "#241613", "Glow": "#FFFCED" },
+  "red":     { "Caramel": "#EA4C43", "Custard": "#FFE4C6", "Cocoa": "#822038", "Ink": "#25121D", "Espresso": "#401828", "Glow": "#FFFCED" },
+  "blue":    { "Caramel": "#4797F0", "Custard": "#E3F7FF", "Cocoa": "#254988", "Ink": "#141C2D", "Espresso": "#192844", "Glow": "#FAFEFF" },
+  "green":   { "Caramel": "#40BF85", "Custard": "#E8FFD9", "Cocoa": "#196146", "Ink": "#0A241D", "Espresso": "#173C33", "Glow": "#FAFFEE" },
+  "yellow":  { "Caramel": "#FFD342", "Custard": "#FFF9DE", "Cocoa": "#925128", "Ink": "#251B13", "Espresso": "#452417", "Glow": "#FFFDF6" },
+  "pink":    { "Caramel": "#FF97B8", "Custard": "#FFF1EB", "Cocoa": "#AE3F66", "Ink": "#2F1723", "Espresso": "#512036", "Glow": "#FFFAFF" },
+  "purple":  { "Caramel": "#A17BEF", "Custard": "#F5EDFF", "Cocoa": "#513680", "Ink": "#21172D", "Espresso": "#39234F", "Glow": "#FCFAFF" },
+  "cyan":    { "Caramel": "#46D7DA", "Custard": "#E9FFFB", "Cocoa": "#196475", "Ink": "#11222E", "Espresso": "#19394A", "Glow": "#FAFFFF" }
+}

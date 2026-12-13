@@ -58,10 +58,10 @@ test('C3 炮弹碰撞、跳跃免碰、方块淘汰及排名边界', () => {
   assert.equal(validIntent({ moveX: NaN, moveZ: 0, primary: false, secondary: false }), false);
 });
 
-const map = JSON.parse(readFileSync(new URL('../src/domain/maps/pirate.json', import.meta.url)));
+const map = JSON.parse(readFileSync(new URL('../src/domain/maps/astral.json', import.meta.url)));
 function fixture() {
   let clock = 1000;
-  const session = createNetworkSession({ maps: { pirate: map }, now: () => clock, random: seededRandom(11), boardRules: { minigame: { introMs: 10, resultMs: 10, durationSec: 0.3 } } });
+  const session = createNetworkSession({ maps: { astral: map }, now: () => clock, random: seededRandom(11), boardRules: { minigame: { introMs: 10, resultMs: 10, durationSec: 0.3 } } });
   session.join('a', '甲'); session.join('b', '乙');
   assert.equal(session.command('a', 'start_board_minigames', {}).ok, true);
   const generation = session.preparation.generation;

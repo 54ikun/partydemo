@@ -5,42 +5,21 @@ import rawAssets from '../../configs/assets.json';
 import runtimeMeta from '../../game-runtime.json';
 import { resolveAssetUrl } from '../../vendor/lightgame/tools/assets.mjs';
 import { loadModel } from '../infrastructure/assets/loadModel';
-import { loadOriginalMotions, loadJogMotion, type CharacterMotion } from './originalMotions';
-import { buildCharacterJumps, DICE_IMPACT, DICE_JUMP_BLEND } from './diceJumpAnimation';
-import { bindJog, JOG_ASSET } from './jogAnimation';
-import { synthesizeHumanoidIdleAndWalk } from './skeletonAnimations';
+import { bindMotions, DICE_JUMP_BLEND, MOTIONS, type CharacterMotion } from './characterMotions';
+import palettes from '../../configs/colors.json' with { type: 'json' };
 import { sound } from './sound';
 import type { OriginalCharacterId } from '../../ds/lobby-rules.mjs';
 
-type CharacterSlot = 'characterGoogley' | 'characterBeady' | 'characterButtons' | 'characterGoggles';
+type CharacterSlot = 'characterCaramel';
 type PropSlot = 'propChest' | 'propCannon' | 'propHouse' | 'propWeaponCache';
-
 export const ORIGINAL_CHARACTERS = {
-  googley: { label: '大眼', slot: 'characterGoogley' },
-  beady: { label: '豆眼', slot: 'characterBeady' },
-  buttons: { label: '纽扣眼', slot: 'characterButtons' },
-  goggles: { label: '护目镜', slot: 'characterGoggles' },
+  caramel: { label: '焦糖', slot: 'characterCaramel' },
 } as const satisfies Record<OriginalCharacterId, { label: string; slot: CharacterSlot }>;
-
 export const CHARACTER_HEIGHT = 1.82;
-
-export interface CharacterColorSwatch {
-  id: string;
-  label: string;
-  hex: string;
-  colorNum: number;
-}
-
-export const CHARACTER_COLOR_SWATCHES: CharacterColorSwatch[] = [
-  { id: 'crimson', label: '海盗赤红', hex: '#d9483b', colorNum: 0xd9483b },
-  { id: 'cobalt', label: '深海蔚蓝', hex: '#3b82d6', colorNum: 0x3b82d6 },
-  { id: 'gold', label: '皇家流金', hex: '#e6a92e', colorNum: 0xe6a92e },
-  { id: 'emerald', label: '翡翠苍绿', hex: '#35a865', colorNum: 0x35a865 },
-  { id: 'amethyst', label: '暗夜绛紫', hex: '#9b5de5', colorNum: 0x9b5de5 },
-  { id: 'coral', label: '珊瑚粉橘', hex: '#f15bb5', colorNum: 0xf15bb5 },
-  { id: 'aqua', label: '碧海青瓷', hex: '#00bbf9', colorNum: 0x00bbf9 },
-  { id: 'pearl', label: '象牙珍珠', hex: '#ede6d6', colorNum: 0xede6d6 },
-];
+const labels = ['焦糖', '莓红', '海蓝', '薄荷', '柠檬', '桃粉', '香芋', '青碧'];
+export const CHARACTER_COLOR_SWATCHES = Object.entries(palettes).map(([id, palette], index) => ({
+  id, label: labels[index], hex: palette.Caramel, colorNum: parseInt(palette.Caramel.slice(1), 16), palette,
+}));
 
 interface GlbAttachmentHandle {
   readonly ready: Promise<void>;
@@ -78,7 +57,7 @@ const cdnBaseUrl =
 
 let activeRenderer: THREE.WebGLRenderer | null = null;
 const gltfPromiseCache = new Map<string, Promise<GLTF>>();
-const jumpClipCache = new WeakMap<THREE.Object3D, ReturnType<typeof buildCharacterJumps>>();
+const libraries = new WeakMap<THREE.Object3D, ReturnType<typeof bindMotions>>();
 let characterColorTintEnabled = true;
 
 export function bindAssetRenderer(renderer: THREE.WebGLRenderer): void {
@@ -123,21 +102,16 @@ function loadCachedGlb(path: string): Promise<GLTF> {
   return task;
 }
 
-function cloneSingleMaterial(mat: THREE.Material): THREE.Material {
-  const cloned = mat.clone();
-  if (cloned instanceof THREE.MeshStandardMaterial && cloned.name === 'body') {
-    cloned.userData.originalColor = cloned.color.clone();
-  }
-  return cloned;
-}
 
 function applyBodyTint(root: THREE.Object3D, colorNum: number | null): void {
+  const skin = CHARACTER_COLOR_SWATCHES.find(sw => sw.colorNum === colorNum)?.palette ?? palettes.default;
   root.traverse(node => {
-    if (!(node instanceof THREE.Mesh)) return;
+    if (!(node instanceof THREE.SkinnedMesh)) return;
     for (const mat of Array.isArray(node.material) ? node.material : [node.material]) {
-      if (!(mat instanceof THREE.MeshStandardMaterial) || !mat.userData.originalColor) continue;
-      if (colorNum === null) mat.color.copy(mat.userData.originalColor as THREE.Color);
-      else mat.color.setHex(colorNum);
+      if (mat instanceof THREE.MeshStandardMaterial && Object.hasOwn(skin, mat.name)) {
+        mat.color.set(skin[mat.name as keyof typeof skin]);
+        if (mat.name === 'Caramel' && colorNum !== null) mat.color.setHex(colorNum);
+      }
     }
   });
 }
@@ -179,9 +153,9 @@ function prepareClonedGlb(source: THREE.Object3D): {
       mesh.receiveShadow = true;
       // Clone material per character instance so optional color tinting stays isolated per player
       if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map((m) => cloneSingleMaterial(m));
+        mesh.material = mesh.material.map(m => m.clone());
       } else if (mesh.material) {
-        mesh.material = cloneSingleMaterial(mesh.material);
+        mesh.material = mesh.material.clone();
       }
       if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
         skinnedMeshCount += 1;
@@ -222,41 +196,18 @@ function normalizeModelToHeight(model: THREE.Object3D, targetHeight: number): vo
 async function prepareCharacter(model: OriginalCharacterId) {
   const path = getSlotAssetPath(ORIGINAL_CHARACTERS[model].slot);
   if (!path) throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型未配置路径`);
-  const [source, motions, jogSource] = await Promise.all([loadCachedGlb(path), loadOriginalMotions(), loadJogMotion()]);
+  const [source, ...files] = await Promise.all([
+    loadCachedGlb(path), ...MOTIONS.map(name => loadCachedGlb(`assets/animations/${name}.glb`)),
+  ]);
+  let motions = libraries.get(source.scene);
+  if (!motions) {
+    motions = bindMotions(source.scene, files.flatMap(file => file.animations));
+    libraries.set(source.scene, motions);
+  }
   const prepared = prepareClonedGlb(source.scene);
-  const { cloned, skinnedMeshCount } = prepared;
-  if (!skinnedMeshCount || !cloned.getObjectByName('mixamorigHips')) {
-    disposeClonedGlb(cloned);
-    throw new Error(`${ORIGINAL_CHARACTERS[model].label}模型缺少可用的角色骨骼`);
-  }
-  const { idle, walk } = synthesizeHumanoidIdleAndWalk(cloned, .61);
-  let jumps = jumpClipCache.get(source.scene);
-  if (!jumps) {
-    jumps = buildCharacterJumps(cloned, idle);
-    jumpClipCache.set(source.scene, jumps);
-  }
-  let jog: THREE.AnimationClip | undefined;
-  if (jogSource) {
-    try {
-      const clip = jogSource.animations.find(clip => clip.name === 'Jog_InPlace');
-      if (!clip) throw new Error('Jog_InPlace clip missing');
-      jog = bindJog(jogSource.scene, clip, cloned);
-    } catch (error) {
-      console.error(`[JogMotion:${model}:${JOG_ASSET}] 绑定失败，正在使用旧动作（并非新慢跑）`, error);
-    }
-  }
-  cloned.userData.locomotion = jog ? 'Jog_InPlace' : 'legacy-fallback';
-  normalizeModelToHeight(cloned, CHARACTER_HEIGHT);
-  return {
-    ...prepared,
-    motions: {
-      ...motions,
-      actions: { idle, walk, ...motions.actions, ...jumps, ...(jog ? { walk: jog, run: jog } : {}) },
-      preview: [idle, ...(jog ? [jog] : []), walk, jumps.diceJump, motions.actions.run, jumps.jump, ...motions.preview, jumps.fall, jumps.land],
-      diceImpact: DICE_IMPACT,
-      footsteps: [(jog ?? walk).duration / 8, (jog ?? walk).duration * 5 / 8],
-    },
-  };
+  normalizeModelToHeight(prepared.cloned, CHARACTER_HEIGHT);
+  applyBodyTint(prepared.cloned, null);
+  return { ...prepared, motions };
 }
 
 export async function inspectAndMountGlbPreview(
@@ -346,7 +297,7 @@ export function attachCharacterGlb(
     const actions = Object.fromEntries(
       Object.entries(motions.actions).map(([state, clip]) => [state, mixer.clipAction(clip)]),
     ) as Record<CharacterMotion, THREE.AnimationAction>;
-    for (const action of [actions.diceJump, actions.jump, actions.land, actions.fall]) {
+    for (const action of [actions.diceJump, actions.jump, actions.land, actions.fall, actions.punch, actions.knockdown]) {
       action.setLoop(THREE.LoopOnce, 1);
       action.clampWhenFinished = true;
     }
@@ -382,10 +333,12 @@ export function attachCharacterGlb(
           const duration = state === 'land' ? .035 : currentState === 'land' ? .08 : state === 'jump' ? .075 : currentState === 'jump' ? (state === 'fall' ? fallBlend : .20)
             : currentState === 'fall' ? .10 : state === 'walk' || stoppingWalk ? .16 : .14;
           action.reset().setEffectiveWeight(1).crossFadeFrom(previous, duration, false).play();
+          if (state === 'knockdown') action.time = .93;
+          if (state === 'punch') action.setEffectiveTimeScale(1.65);
         }
       }
       currentState = state;
-      if (state === 'walk' || state === 'run') action.setEffectiveTimeScale(Math.max(0, walkRate));
+      if (state === 'walk' || state === 'run') action.setEffectiveTimeScale(THREE.MathUtils.clamp(walkRate * .81, 0, 2.1));
       if (diceBlend) {
         diceBlend.elapsed += dt;
         const weight = THREE.MathUtils.smoothstep(diceBlend.elapsed, 0, diceBlend.duration);

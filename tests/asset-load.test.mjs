@@ -35,7 +35,7 @@ test('截止时间与取消能结束挂起操作，重试不受旧任务影响',
   await assert.rejects(pending, { name: 'AbortError' });
 });
 
-for (const name of ['pirate', 'rusty-ruins']) {
+for (const name of ['astral']) {
   test(`${name} 移动地图所有顶点索引逐字节无损，场景材质贴图完整`, async () => {
     await MeshoptDecoder.ready;
     const parse = bytes => {

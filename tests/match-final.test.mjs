@@ -11,7 +11,7 @@ const map = { nodes: [
 ] };
 function setup() {
   let clock = 1000;
-  const session = createNetworkSession({ maps: { pirate: map }, now: () => clock, random: () => 0, recoveryMs: 60,
+  const session = createNetworkSession({ maps: { astral: map }, now: () => clock, random: () => 0, recoveryMs: 60,
     diceRules: { minDice: 1, maxDice: 1 }, boardRules: { operationMs: 10, minigame: { introMs: 1, resultMs: 5, durationSec: 0.05 } } });
   session.join('a', '甲'); session.join('b', '乙');
   session.lobby.rules.rounds = 1; session.lobby.rules.trophies = 20;

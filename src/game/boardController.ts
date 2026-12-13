@@ -35,8 +35,7 @@ import {
 } from './config';
 import type { MinigameHost } from '../minigames/host';
 import { listMinigames, preloadMinigames } from '../minigames/registry';
-import type { CharacterMotion } from './originalMotions';
-import { DICE_JUMP_BLEND } from './diceJumpAnimation';
+import { DICE_JUMP_BLEND, type CharacterMotion } from './characterMotions';
 import { sound } from './sound';
 import type {
   ActivePrompt,
@@ -271,8 +270,6 @@ export class BoardController {
       this.turnStep = 'resolving_tile';
       this.activePrompt = null;
       this.boardLocomotion = 'idle';
-      const node = this.graph.getNode(this.getActivePlayer().nodeId);
-      if (node.event === 'CraneEvent' && node.eventObject) this.visuals.playCrane(node.eventObject, this.totalTime);
       this.effects.spawnRingBurst(this.getSlotWorldPos(this.getActivePlayer()), 0xffd24d);
     } else if (state.phase === 'moving') { this.turnStep = 'moving'; this.activePrompt = null; }
     this.notify();
@@ -735,7 +732,7 @@ export class BoardController {
     sound.click();
     this.notify();
     if (view === 'model_lab' && !this.previewHandle && !this.previewLoading) {
-      void this.loadPreviewModel('googley');
+      void this.loadPreviewModel('caramel');
     }
   }
 
@@ -1438,7 +1435,6 @@ export class BoardController {
       const events = preTurn(this.localSession.state, String(p.id), this.extensionDependencies());
       if (this.wormTurns > 0) {
         sound.hit();
-        this.visuals.playWorm(this.getSlotWorldPos(p), this.totalTime);
       }
       this.presentDamageEvents(events);
       this.projectLocalSession();
@@ -1862,7 +1858,6 @@ export class BoardController {
         sound.explosion();
         this.emitToast('血潮上涨！位于低地的玩家在回合开始时受到伤害。', 'danger');
       } else if (node.event === 'PostApoclypseMapEvent' && result.events.length) {
-        this.visuals.playWorm(this.getSlotWorldPos(p), this.totalTime);
         this.scheduleAfter(1.1, () => this.finishTurn());
         return;
       }
@@ -2214,11 +2209,14 @@ export class BoardController {
     // 联机帧只播放权威快照，不在客户端执行棋盘规则。
     if (this.authoritativeBoard) {
       if (this.onlineMinigame) this.minigame.update(clampedDt, this.totalTime);
-      this.visuals.updateVisuals(this.totalTime, this.bloodTideTurns > 0);
+      this.visuals.updateVisuals(this.totalTime, this.overviewCamera);
       if (this.phase === 'board_turn' && !this.onlineMinigame && !this.onlineFinal) this.updateOnlineBoardMotion(clampedDt);
       else {
         this.clearOnlineBoardMotion();
-        for (const player of this.players) this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, 'idle', 0, 1);
+        for (const player of this.players) {
+          const motion = this.onlineFinal ? player.id === this.winnerId ? 'victory' : 'defeated' : 'idle';
+          this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, motion, 0, 1);
+        }
       }
       this.updateCamera(clampedDt);
       return;
@@ -2252,7 +2250,7 @@ export class BoardController {
     }
 
     if (this.visuals.boardGroup.visible) {
-      this.visuals.updateVisuals(this.totalTime, this.bloodTideTurns > 0);
+      this.visuals.updateVisuals(this.totalTime, this.overviewCamera);
     }
 
     const active = this.phase === 'board_turn' ? this.getActivePlayer() : null;
@@ -2268,12 +2266,14 @@ export class BoardController {
         if (!rig || !rig.root.visible) continue;
         const flash = Math.max(0, (this.hitFlashes.get(p.id) ?? 0) - clampedDt * 2.5);
         this.hitFlashes.set(p.id, flash);
-        let motion: CharacterMotion = 'idle';
+        let motion: CharacterMotion = flash > 0 ? 'knockdown' : 'idle';
         if (p.id === active?.id) {
+          if (this.turnStep === 'item_targeting') motion = 'aim';
+          if (this.turnStep === 'item_animating') motion = 'punch';
           if (roll && roll.elapsed < diceJumpExitTime) motion = 'diceJump';
           if (this.turnStep === 'moving') motion = this.boardLocomotion === 'jump' ? 'fall' : this.boardLocomotion;
-        } else if (this.phase === 'podium' && p.id === this.winnerId) {
-          motion = 'victory';
+        } else if (this.phase === 'podium') {
+          motion = p.id === this.winnerId ? 'victory' : 'defeated';
         }
         const walkRate = motion === 'walk' ? this.boardWalkSpeed / BOARD_WALK_SPEED : 1;
         const event = rig.updateMotion(this.totalTime + p.id * 0.9, motion, flash, walkRate);
@@ -2323,7 +2323,7 @@ export class BoardController {
       const focus = rig ? rig.root.position : new THREE.Vector3();
       const fit = Math.max(1, 0.9 / this.camera.aspect);
       const dist = 9.2 * fit;
-      const yaw = this.cameraYawOffset + (this.activeMap === 'pirate' ? -Math.PI / 2 : 0);
+      const yaw = this.cameraYawOffset;
       this.camTargetPos.set(
         focus.x + Math.sin(yaw) * dist,
         focus.y + 10.4 * fit,

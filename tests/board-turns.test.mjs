@@ -19,7 +19,7 @@ function rejected(run, type, payload, id='a') {
   assert.deepEqual(run.state,before);
 }
 test('相同种子与命令：本地屏障消费与服务端基础状态序列一致', () => {
-  for (const asset of ['pirate', 'rusty-ruins']) {
+  for (const asset of ['astral']) {
     const mapData = JSON.parse(readFileSync(new URL(`../src/domain/maps/${asset}.json`, import.meta.url)));
     const rng = () => { let seed = 12345; return () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296); };
     let time = 0;
@@ -170,7 +170,7 @@ test('C1死神吸血死亡复活并为主人回8血；护盾一次抵挡；治�
   const run=setup({nodes:[{kind:1,edges:[[1,0]]},{kind:3,edges:[[0,0]]}]});
   run.state.chestNodeId=0;run.state.players.a.hp=25;run.command('roll_dice');run.tick();run.tick();assert.equal(run.state.players.a.hp,30);
 });
-for(const [map,file] of [['pirate','pirate'],['wreck','rusty-ruins']])test(`C1真实${map}地图连续24回合与超时选择`,()=>{
+for(const [map,file] of [['astral','astral']])test(`C1真实${map}地图连续24回合与超时选择`,()=>{
   const mapData=JSON.parse(readFileSync(new URL(`../src/domain/maps/${file}.json`,import.meta.url)));
   const run=setup(mapData);let branches=0;
   for(let i=0;i<4000 && run.state.completedTurns<24;i++){

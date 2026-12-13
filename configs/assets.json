@@ -1,8 +1,5 @@
 {
-  "characterGoogley": "assets/characters/pummel-original/googley.glb",
-  "characterBeady": "assets/characters/pummel-original/beady.glb",
-  "characterButtons": "assets/characters/pummel-original/buttons.glb",
-  "characterGoggles": "assets/characters/pummel-original/goggles.glb",
+  "characterCaramel": "assets/models/Character.glb",
   "propChest": "",
   "propCannon": "",
   "propHouse": "",

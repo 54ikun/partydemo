@@ -180,7 +180,7 @@ export interface GameSnapshot {
   phase: GamePhase;
   boardInitialized: boolean;
   matchMode: 'board' | 'mini';
-  mapName: 'pirate' | 'wreck';
+  mapName: import('./boardMaps').BoardMapId;
   minigameLimit: number;
   loading: { completed: number; total: number; label: string; loadedBytes: number; totalBytes: number; error: string } | null;
   menuView: MainMenuView;

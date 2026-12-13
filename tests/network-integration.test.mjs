@@ -162,7 +162,7 @@ function inbox(room, type) {
   };
 }
 
-for (const map of ['pirate', 'wreck']) test(`C1真实WebSocket ${map}双人多轮、超时、重复旧窗口及逐阶段恢复`, { timeout: 60000 }, async () => {
+for (const map of ['astral']) test(`C1真实WebSocket ${map}双人多轮、超时、重复旧窗口及逐阶段恢复`, { timeout: 60000 }, async () => {
   let clock = 1000;
   const port = await freePort();
   const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { chestKeyCost: 17, operationMs: 4321 } });
