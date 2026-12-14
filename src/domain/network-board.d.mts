@@ -5,6 +5,7 @@ export interface BoardMapData {
 export interface BoardTrialPlayer {
   sessionId: string;
   slot: number;
+  spawnSlot?: number;
   bot?: boolean;
   name?: string;
 }
@@ -16,6 +17,8 @@ export interface BoardTrialState {
   round?: number;
   completedTurns?: number;
   chestNodeId?: number;
+  mineKeys?: number;
+  homeNodeId?: number;
   limits?: string;
   c3?: boolean;
   c4?: boolean;
@@ -24,7 +27,11 @@ export interface BoardTrialState {
   c2?: boolean; usedItemThisTurn?: boolean; bloodTideTurns?: number; wormTurns?: number;
   weaponCacheNodeId?: number; weaponCacheRespawnTurns?: number;
   droppedKeys?: Array<{ ownerId: string; nodeId: number; amount: number }>;
-  lastItem?: { item: string; playerId: string; targetId: string | null; serial: number; events: Array<{ playerId: string; amount: number }> };
+  lastItem?: import('./board-items.mjs').ItemResult & { serial: number };
+  lastLanding?: { playerId: string; nodeId: number; origin?: number; reward?: string; notice: string; turn: number } | null;
+  stepBonus?: number;
+  itemPreview?: { itemId: string; targetId: string | null } | null;
+  lastPickup?: { serial: number; playerId: string; amount: number };
   map: string;
   phase: 'await_roll' | 'branch_choice' | 'moving' | 'landing_pending' | 'chest_choice' | 'cannon_choice' | 'reaper_choice' | 'blocked' | 'round_pending' | 'finished';
   turnSessionId: string;

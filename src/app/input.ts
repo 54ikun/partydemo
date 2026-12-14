@@ -58,13 +58,23 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (blocked() || isEditableTarget(event.target)) return;
+    const snapshot = controller.getSnapshot();
+    if (snapshot.phase === 'board_turn' && snapshot.itemSelection) {
+      if (['ArrowLeft','ArrowRight','KeyA','KeyD','Enter','Space','Escape'].includes(event.code)) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (event.code === 'Escape') controller.cancelPrompt();
+        else if (event.code === 'Enter' || event.code === 'Space') controller.confirmItem();
+        else controller.cycleItemTarget(event.code === 'ArrowLeft' || event.code === 'KeyA' ? -1 : 1);
+      }
+      return;
+    }
     if (controller.isOverviewCameraActive() && Object.hasOwn(panKeys, event.code)) {
       heldKeys.add(event.code as PanKey);
       event.preventDefault();
       return;
     }
     if (event.repeat || (event.code === 'Space' && event.target instanceof HTMLButtonElement)) return;
-    const snapshot = controller.getSnapshot();
     if (event.code === 'KeyA' && snapshot.phase === 'title' && ['local_lobby', 'multiplayer'].includes(snapshot.menuView)) {
       ui.joinLobbySeat();
     } else if (event.code === 'KeyE' && snapshot.phase === 'board_turn') {
@@ -74,7 +84,7 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
     } else if (event.code === 'Space') {
       if (snapshot.phase === 'loading') {
         event.preventDefault();
-      } else if (snapshot.phase === 'board_turn' && snapshot.activePlayerId === 0 && snapshot.turnStep === 'action_choice') {
+      } else if (snapshot.phase === 'board_turn' && snapshot.activePlayerId === snapshot.humanPlayerId && snapshot.turnStep === 'action_choice') {
         event.preventDefault();
         controller.rollDice();
       } else if (snapshot.phase === 'minigame_intro') {

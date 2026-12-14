@@ -71,14 +71,14 @@ test('当前小游戏成功发送 ready，当前失败发送 load_failed', async
 });
 
 test('权威道具同 serial 重投影只反馈一次，新 serial 再反馈且不改权威数据', () => {
-  const { controller } = setup();
+  const { controller } = setup({ITEMS_CATALOG:{health_kit:{name:'急救包'}}});
   const player = { id: 0, nodeId: 0, items: [] };
   const board = { order: ['p'], turnSessionId: 'p', players: { p: { nodeId: 0, keys: 35 } },
-    trace: [], branchOptions: [], lastItem: { playerId: 'p', item: 'health_kit', serial: 1 } };
+    trace: [], branchOptions: [], lastItem: { playerId: 'p', item: 'health_kit', serial: 1, from:0, to:0, route:[] } };
   let effects = 0;
   Object.assign(controller, { authoritativeBoard: board, onlineFinal: null, boardSessions: ['p'], players: [player],
     rigs: new Map(), trialRoomId: 'room', droppedKeys: [],
-    boardVisuals: { updatePathGuide() {} }, effects: { spawnRingBurst() { effects++; } },
+    boardVisuals: { updatePathGuide() {} }, nodePosition: n=>n, effects: { use() { effects++; } },
     placeWeaponCacheVisual() {}, placeChestVisual() {}, clearDroppedKeys() {},
     rebuildStandingPositions() {}, syncAllPlayerPositionsImmediate() {}, getSlotWorldPos() {} });
   const before = JSON.stringify(board);

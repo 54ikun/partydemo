@@ -50,6 +50,10 @@ export function createNetworkSession({ maps, random = Math.random, now = Date.no
       cancelPreparation('玩家断线，地图准备已取消；席位仍保留60秒');
       mini.clear(id);
       lobby.players[id].online = false;
+      if (board?.turnSessionId === id && board.itemPreview) {
+        board.itemPreview = null;
+        board.revision++;
+      }
       deadlines.set(id, now() + recoveryMs);
       lobby.revision += 1;
     },

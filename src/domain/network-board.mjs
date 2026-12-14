@@ -1,5 +1,5 @@
 import { createBoardTurns, applyTurnsCommand, advanceTurns } from './board-turns.mjs';
-import { CANNON_KEY_COST } from './board-rules.mjs';
+import { CANNON_KEY_COST, spawnForSlot } from './board-rules.mjs';
 const STEP_MS = 250;
 const LANDING_NOTICE = '移动实验结束：尚未结算格子、回合、道具或小游戏。';
 
@@ -49,10 +49,10 @@ export function createBoardTrial({ map, mapData, players, random = Math.random, 
   void now;
   return {
     version: 1, mode: 'movement_trial', map, phase: 'await_roll', turnSessionId: order[0], order,
-    players: Object.fromEntries(order.map((id) => [id, { nodeId: start, keys: 0 }])),
+    players: Object.fromEntries(sorted.map(p => [p.sessionId, { nodeId: spawnForSlot(mapData.nodes, p.slot), keys: 0 }])),
     diceValue: 0, remainingSteps: 0, branchOptions: [], revision: 0,
     notice: '仅进行一次权威掷骰移动实验，不结算格子、回合、道具或小游戏。',
-    nextStepAt: 0, trace: [start],
+    nextStepAt: 0, trace: [spawnForSlot(mapData.nodes, sorted[0].slot)],
   };
 }
 

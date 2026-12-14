@@ -96,11 +96,11 @@ export class PartyLobby {
       if(btn && !btn.disabled) this.action(btn.dataset.pl!,btn.dataset.arg);
     };
     root.onchange=(event)=>{
-      const select=(event.target as HTMLElement).closest<HTMLSelectElement>('select[data-rule]');
+      const select=(event.target as HTMLElement).closest<HTMLSelectElement | HTMLInputElement>('[data-rule]');
       if (!select || !this.host) return;
       const key=select.dataset.rule!;
-      this.changeRules({...this.currentRules, [key]:['mode','map'].includes(key) ? select.value : Number(select.value)});
-      this.redraw(); root.querySelector<HTMLSelectElement>(`select[data-rule="${key}"]`)?.focus();
+      this.changeRules({...this.currentRules, [key]:select instanceof HTMLInputElement ? select.checked : ['mode','map'].includes(key) ? select.value : Number(select.value)});
+      this.redraw(); root.querySelector<HTMLSelectElement>(`[data-rule="${key}"]`)?.focus();
     };
     root.oninput=(event)=>{
       const input=event.target as HTMLInputElement;
@@ -214,7 +214,7 @@ export class PartyLobby {
     const map = maps[rules.map];
     const cover = `<img alt="${map.name}棋盘全景" src="${boardAssetUrl(rules.map, 'webp')}">`;
     const preview=rules.mode==='board'?`<div class="pl-map ${rules.map}">${cover}</div><h3>${map.name}</h3><p>${map.description}</p>`:`<div class="pl-mini-previews"><div><b>◉</b><small>${this.room?'抢先开炮':'加农炮圈'}</small></div><div><b>▦</b><small>${this.room?'抢开宝箱':'碎裂方块'}</small></div></div><h3>仅限迷你游戏</h3><p>跳过图板游戏，直接跳到迷你游戏。</p>`;
-    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',this.room?[['board','图板游戏']]:[['board','图板游戏'],['mini','仅限迷你游戏']],Boolean(this.room)||!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[[rules.map,map.name]],true)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${!this.room?this.btn('rules','游戏规则组','',!this.host):''}</div>`;
+    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',this.room?[['board','图板游戏']]:[['board','图板游戏'],['mini','仅限迷你游戏']],Boolean(this.room)||!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[[rules.map,map.name]],true)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}<label class="pl-field"><span>棋盘移动 1.5×</span><input type="checkbox" data-rule="fastWalk" ${rules.fastWalk?'checked':''} ${!this.host?'disabled':''}></label>`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${!this.room?this.btn('rules','游戏规则组','',!this.host):''}</div>`;
     const battle=this.room?`<h3>${this.room.phase==='finished'?'对局已结束':this.room.miniPhase?this.room.miniKind==='chest'?'抢开宝箱':'抢先开炮':'联机图板'}</h3><p>${esc(this.room.lastEvent)}</p><p>${this.room.phase==='finished'?`冠军：${esc(this.room.winnerName)}`:`第 ${this.room.round} / ${rules.mode==='mini'?rules.minigames:rules.rounds} ${rules.mode==='mini'?'局':'回合'}`}</p>${this.room.phase==='finished'?'':this.room.miniPhase?this.room.miniKind==='chest'?`<div class="pl-mini-grid">${Array.from({length:6},(_,i)=>this.btn('hit',i===this.room!.miniTarget?'✦ 宝箱':'◇ 宝箱',String(i),this.room!.miniPhase!=='fire'||this.room!.miniHit,i===this.room!.miniTarget?'pl-start':'')).join('')}</div>`:this.btn('hit','开炮！','',this.room.miniPhase!=='fire'||this.room.miniHit,'pl-start'):this.btn('roll','掷骰','',!this.room.isMyTurn,'pl-start')}`:'';
     const self=this.slots.find(p=>p.self);
     const invite = new URL(location.pathname, location.origin);

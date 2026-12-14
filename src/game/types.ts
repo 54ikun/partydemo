@@ -33,8 +33,10 @@ export type BoardNodeType =
   | 'item'
   | 'skull'
   | 'event'
+  | 'warp'
+  | 'spring'
   | 'reaper'
-  | 'graveyard';
+  | 'graveyard' | 'fortune' | 'home' | 'exit' | 'entry' | 'prize' | 'ice';
 
 export type EdgeMoveType = 'walk' | 'cannon';
 
@@ -61,6 +63,9 @@ export interface BoardNode {
 }
 
 export type ItemId =
+  | 'key_magnet'
+  | 'star_pouch'
+  | 'spring_boots'
   | 'boxing_glove'
   | 'health_kit'
   | 'wrecking_ball'
@@ -101,6 +106,7 @@ export interface PlayerTelemetry {
 }
 
 export interface PlayerState {
+  spawnSlot?: number;
   id: number;
   name: string;
   isHuman: boolean;
@@ -192,11 +198,15 @@ export interface GameSnapshot {
   targetGoblets: number;
   activePlayerId: number;
   humanPlayerId: number;
+  usedItemThisTurn: boolean;
+  itemSelection: { itemId: ItemId; targetId: number | null } | null;
+  stepBonus: number;
   lastDiceValue: number;
   remainingSteps: number;
   chestNodeId: number;
   weaponCacheNodeId: number;
   weaponCacheRespawnTurns: number;
+  mineKeys: number;
   bloodTideTurns: number;
   wormTurns: number;
   overviewCamera: boolean;

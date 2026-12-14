@@ -1,5 +1,6 @@
 import { createLobbyCharacter, type CharacterRig } from './lobbyCharacter';
 import * as THREE from 'three';
+import { podiumPlace } from './astralPodium';
 import { withLoadDeadline } from '../domain/asset-load.mjs';
 import {
   CHARACTER_COLOR_SWATCHES,
@@ -12,11 +13,11 @@ import {
 import { BoardGraph } from './boardGraph';
 import type { BoardTrialState } from '../domain/network-board.mjs';
 import type { OnlineRoomView } from '../multiplayer/onlinePartySystem';
-import { boardWalkControls, findBoardSlot, planBoardWalk, tryBoardWalkCurve } from './boardSpacing';
+import { BOARD_CHARACTER_SCALE, boardWalkControls, findBoardSlot, planBoardWalk, tryBoardWalkCurve } from './boardSpacing';
 import { BOARD_MAPS, sourceMaps, type BoardMapId } from './boardMaps';
 import { GameSession } from './gameSession';
 import { BoardDice } from './boardDice';
-import { BoardEffects, type BoardEffectTask } from './boardEffects';
+import { BoardEffects, preloadItems, type BoardEffectTask } from './boardEffects';
 import { COLORS, normalizeLook, type OriginalCharacterId } from '../domain/lobby-rules.mjs';
 import { collectAt, useItem, preTurn, landExtension, roundExtensions, type ItemResult } from '../domain/board-items.mjs';
 import { minigameKeys, settleMatch } from '../domain/board-rewards.mjs';
@@ -82,10 +83,11 @@ const LOAD_STAGES = [
   '渲染棋盘首帧…',
 ] as const;
 
-const BOARD_WALK_SPEED = 2.55;
+const BOARD_WALK_SPEED = 5.8;
 const BOARD_WALK_ACCELERATION = 11 * (BOARD_WALK_SPEED / 4.5) ** 2;
 const BOARD_WALK_TURN_SPEED = THREE.MathUtils.degToRad(720);
 const ONLINE_WALK_SECONDS = 0.25;
+const ITEM_HOLD_SECONDS = .45;
 const ONLINE_CANNON_SECONDS = 0.52;
 const ONLINE_MAX_QUEUED_EDGES = 8;
 // GameBoardController queues a one-second wait after HitDice before moving.
@@ -99,6 +101,8 @@ export class BoardController {
   private onlineDiceRoll: { playerId: number; value: number; elapsed: number; revealed: boolean } | null = null;
   private onlineFinal: import('../multiplayer/standaloneSession').MatchFinal | null = null;
   private onlineEffectKey = '';
+  private shownLanding = -1;
+  private shownPickup = 0;
   private onlineMotionScope = '';
   private onlineMotionSnapshot: { turn: string; completedTurns?: number; phase: BoardTrialState['phase']; diceValue: number; trace: number[]; nodes: Map<number, number> } | null = null;
   private readonly onlineWalks = new Map<number, {
@@ -110,6 +114,7 @@ export class BoardController {
   }>();
 
   private clearOnlineBoardMotion(): void {
+    this.itemFocus = null;
     this.onlineMotionSnapshot = null;
     this.onlineWalks?.clear();
     this.onlineDiceRoll = null;
@@ -140,6 +145,8 @@ export class BoardController {
 
   private projectLocalSession(): void {
     const state = this.localSession!.state;
+    this.presentPickup(state.lastPickup);
+    this.mineKeys = state.mineKeys ?? 0;
     for (const p of this.players) {
       const next = state.players[String(p.id)];
       Object.assign(p, next, { items: [...next.items] as ItemId[] });
@@ -208,9 +215,10 @@ export class BoardController {
     }
     this.projectLocalSession();
     const landing = events.find(event => event.type === 'landing');
-    if (landing && landing.nodeId !== state.chestNodeId) {
+    if (landing && (landing.nodeId !== state.chestNodeId || landing.kind === 4)) {
       const player = this.getActivePlayer();
       const node = this.graph.getNode(landing.nodeId!);
+      this.presentSpecialLanding(player,node.id,state.lastLanding?.reward,state.notice);
       if (node.type === 'key') {
         sound.keyPickup();
         this.emitToast(`${player.name} 踩中钥匙格，获得 ${node.amount} 把钥匙！`, 'good');
@@ -342,6 +350,7 @@ export class BoardController {
     this.authoritativeBoard = board;
     if (starting) {
       this.onlineEffectKey = '';
+      this.shownLanding = -1;
       if (this.phase !== 'title') {
         this.authoritativeBoard = null;
         this.returnToMainMenu();
@@ -434,6 +443,7 @@ export class BoardController {
     this.bloodTideTurns = board.bloodTideTurns ?? 0; this.wormTurns = board.wormTurns ?? 0;
     this.weaponCacheNodeId = board.weaponCacheNodeId ?? -1;
     this.weaponCacheRespawnTurns = board.weaponCacheRespawnTurns ?? 0;
+    this.mineKeys = board.mineKeys ?? 0;
     this.placeWeaponCacheVisual();
     this.clearDroppedKeys();
     for (const drop of board.droppedKeys ?? []) {
@@ -449,6 +459,13 @@ export class BoardController {
     this.activeTask = null;
     this.activePrompt = null;
     this.rebuildStandingPositions();
+    this.presentPickup(board.lastPickup);
+    const preview = board.phase === 'await_roll' ? board.itemPreview : null;
+    this.itemSelection = preview ? {
+      itemId: preview.itemId as ItemId,
+      targetId: preview.targetId === null ? null : this.boardSessions.indexOf(preview.targetId),
+    } : null;
+    if (this.itemSelection) this.turnStep = 'item_targeting';
     this.projectOnlineBoardMotion(board);
     this.visuals.updatePathGuide(board.trace);
     const item = board.lastItem;
@@ -456,15 +473,55 @@ export class BoardController {
     if (item && effectKey !== this.onlineEffectKey) {
       this.onlineEffectKey = effectKey;
       const user = this.players[this.boardSessions.indexOf(item.playerId)];
-      const target = item.targetId ? this.players[this.boardSessions.indexOf(item.targetId)] : user;
-      const pos = this.getSlotWorldPos(target);
-      // 快照事件只驱动外观，恢复/重投影不能重新扣库存或伤害。
-      if (item.item === 'boxing_glove') this.effects.spawnGloveProjectileFx(this.getSlotWorldPos(user), pos, () => {});
-      else if (item.item === 'wrecking_ball') this.effects.spawnWreckingBallFx(pos, () => {});
-      else if (item.item === 'giga_laser') this.effects.spawnLaserFx(pos, () => {});
-      else this.effects.spawnRingBurst(pos, item.item === 'health_kit' ? 0x48d597 : 0x8e62c4);
+      if (user && Object.hasOwn(ITEMS_CATALOG,item.item)) {
+        const id = item.item as ItemId;
+        const target = this.players[this.boardSessions.indexOf(item.targetId ?? '')] ?? user;
+        const impact = this.nodePosition(item.to ?? target.nodeId);
+        const duration = this.effects.use(id, this.nodePosition(item.from ?? user.nodeId), impact,
+          (item.route ?? []).map(n => this.nodePosition(n)));
+        if (item.targetId) this.focusItem(impact,duration);
+        this.emitToast(`${user.name} 使用了${ITEMS_CATALOG[id].name}`, 'gold');
+      }
+    }
+    const landing = board.lastLanding;
+    if (board.phase === 'landing_pending' && landing && board.revision !== this.shownLanding) {
+      this.shownLanding = board.revision;
+      const player = this.players[this.boardSessions.indexOf(landing.playerId)];
+      if (player && landing.origin !== undefined) this.presentSpecialLanding(player,landing.origin,landing.reward,landing.notice);
     }
     this.notify();
+  }
+
+  private presentPickup(pickup: BoardTrialState['lastPickup']) {
+    if (!pickup || pickup.serial === this.shownPickup) return;
+    this.shownPickup = pickup.serial;
+    const id = this.authoritativeBoard ? this.boardSessions.indexOf(pickup.playerId) : Number(pickup.playerId);
+    if (!this.players[id]) return;
+    sound.keyPickup();
+    this.emitToast(`${this.players[id].name} 拾取了 ${pickup.amount} 把钥匙`, 'gold');
+  }
+
+  private presentSpecialLanding(player: PlayerState, origin: number, reward?: string, notice?: string) {
+    const type = this.graph.getNode(origin).type;
+    const pos = this.getSlotWorldPos(player);
+    if (['warp','ice','exit'].includes(type)) {
+      this.effects.warp(this.nodePosition(origin),pos);
+      sound.portal();
+      this.emitToast(`${player.name} · ${notice || '星门传送'}`, 'gold');
+      this.updateCamera(0,true);
+    } else if (notice && ['home','fortune','prize'].includes(type)) {
+      if (type === 'fortune') sound.keyPickup();
+      this.emitToast(`${player.name} · ${notice}`, type === 'home' || notice.includes('死亡') ? 'danger' : 'gold');
+      if (notice.includes('死亡')) this.updateCamera(0,true);
+    } else if (type === 'spring') {
+      this.effects.spawnRingBurst(pos,0x37efbe);
+      sound.heal();
+      this.emitToast(`${player.name} 获得双重补给：生命恢复至 ${player.hp}，钥匙 +5`, 'good');
+    } else if (type === 'item' && reward && Object.hasOwn(ITEMS_CATALOG,reward)) {
+      this.effects.pickup(reward as ItemId,pos);
+      sound.keyPickup();
+      this.emitToast(`${player.name} 领取了${ITEMS_CATALOG[reward as ItemId].name}`, 'good');
+    }
   }
   private projectOnlineBoardMotion(board: BoardTrialState): void {
     const previous = this.onlineMotionSnapshot;
@@ -510,7 +567,7 @@ export class BoardController {
       } else if (!walk) {
         rig.root.position.copy(target);
       }
-      rig.setHighlight(this.phase === 'board_turn' && this.getActivePlayer().id === player.id);
+      this.highlightPlayer(player.id, rig);
     }
     // 不保存网络对象引用：调用方可能原地更新快照。
     this.onlineMotionSnapshot = { turn: board.turnSessionId, completedTurns: board.completedTurns, phase: board.phase,
@@ -528,7 +585,7 @@ export class BoardController {
     const diceAnchor = roll
       ? (!roll.revealed ? rollRig?.root.position : undefined)
       : this.turnStep === 'action_choice' ? this.rigs.get(this.getActivePlayer()?.id)?.root.position : undefined;
-    this.boardDice?.update(dt, this.camera, diceAnchor);
+    this.updateBoardDice(dt, diceAnchor);
     for (const player of this.players) {
       const rig = this.rigs.get(player.id);
       if (!rig) continue;
@@ -543,7 +600,7 @@ export class BoardController {
           const origin = rig.root.position.clone();
           walk.motion = this.makeBoardMotion(rig.root, cannon ? [origin, target] : planBoardWalk(origin, target, this.otherStandingPositions(player)));
           walk.cannon = cannon;
-          walk.duration = cannon ? ONLINE_CANNON_SECONDS : ONLINE_WALK_SECONDS;
+          walk.duration = cannon ? ONLINE_CANNON_SECONDS : ONLINE_WALK_SECONDS / this.walkRate;
           walk.elapsed = 0;
           if (cannon) sound.cannonFire();
         }
@@ -579,6 +636,21 @@ export class BoardController {
   private boardVisuals: BoardVisualHandles | null = null;
   private minigameEngine: MinigameHost | null = null;
   private boardDice: BoardDice | null = null;
+  private readonly crowdDiceAnchor = new THREE.Vector3();
+
+  private updateBoardDice(dt: number, anchor?: THREE.Vector3): void {
+    if (anchor) {
+      const active = this.getActivePlayer();
+      if (this.players.some(p => p.id !== active.id && p.nodeId === active.nodeId)) {
+        // Keep the die beside the formation, not over the face of the rear player.
+        const offset = Math.min(3.65, this.camera.aspect * 3.1);
+        anchor = this.crowdDiceAnchor.setFromMatrixColumn(this.camera.matrixWorld, 0)
+          .multiplyScalar(offset).add(anchor);
+        anchor.y -= 1.1;
+      }
+    }
+    this.boardDice?.update(dt, this.camera, anchor);
+  }
   private get visuals(): BoardVisualHandles { return this.boardVisuals!; }
   public get minigame(): MinigameHost { return this.minigameEngine!; }
 
@@ -589,6 +661,8 @@ export class BoardController {
   private readonly standingPositions = new Map<number, THREE.Vector3>();
   private boardLocomotion: 'idle' | 'walk' | 'jump' = 'idle';
   private boardWalkSpeed = 0;
+  private get walkRate(): number { return this.lobbyMatch?.rules.fastWalk ? 1.5 : 1; }
+  private walkCarry = 0;
   private boardWalkEntry: { to: number; control: THREE.Vector3 } | null = null;
 
   private phase: GamePhase = 'title';
@@ -623,6 +697,7 @@ export class BoardController {
   private chestNodeId = -1;
   private weaponCacheNodeId = -1;
   private weaponCacheRespawnTurns = 0;
+  private mineKeys = 0;
   private bloodTideTurns = 0;
   private wormTurns = 0;
   private reaperClaims = new Map<number, ReaperClaim>();
@@ -633,7 +708,13 @@ export class BoardController {
   private diceRoll: { elapsed: number; value: number; revealed: boolean } | null = null;
   private remainingSteps = 0;
   private usedItemThisTurn = false;
-  private pendingItemId: ItemId | null = null;
+  private itemSelection: GameSnapshot['itemSelection'] = null;
+  private itemFocus: { position: THREE.Vector3; until: number } | null = null;
+
+  private focusItem(position: THREE.Vector3, duration: number) {
+    this.itemFocus = {position, until:this.totalTime + duration + ITEM_HOLD_SECONDS};
+    this.updateCamera(0,true);
+  }
   private activePrompt: ActivePrompt | null = null;
   private routeChoices: BoardRouteChoice[] = [];
 
@@ -655,10 +736,7 @@ export class BoardController {
   // Async action choreography timers driven purely by real delta time (no runaway setTimeout leaks)
   private activeTask: BoardEffectTask | null = null;
   private stepDelayTimer = 0;
-  private readonly effects = new BoardEffects(
-    () => this.visuals.fxGroup,
-    (task) => { this.activeTask = task; },
-  );
+  private readonly effects = new BoardEffects(() => this.visuals.fxGroup);
   private totalTime = 0;
 
   // Event callbacks for UI
@@ -683,7 +761,7 @@ export class BoardController {
 
   public getRenderBoardMap(): BoardMapId | null {
     // The loading pipeline also renders one warm-up frame of the board.
-    return this.phase === 'board_turn' || this.phase === 'loading' ? this.activeMap : null;
+    return this.phase === 'board_turn' || this.phase === 'loading' || this.phase === 'podium' ? this.activeMap : null;
   }
 
   private initModelPreviewStage(): void {
@@ -913,6 +991,7 @@ export class BoardController {
   }
 
   public returnToMainMenu(): void {
+    this.itemSelection = null;
     this.clearOnlineBoardMotion();
     this.localSession = null;
     if (this.phase === 'loading' && !this.boardPrepared) this.discardUnpreparedBoard();
@@ -996,8 +1075,9 @@ export class BoardController {
         maxHp: GAME_CONFIG.maxHp,
         keys: GAME_CONFIG.startKeys,
         goblets: 0,
-        nodeId: this.graph.startNode.id,
-        isSideSlot: idx > 0,
+        spawnSlot: seats?.[idx]?.slot ?? idx,
+        nodeId: this.graph.startForSlot?.(seats?.[idx]?.slot ?? idx) ?? this.graph.startNode.id,
+        isSideSlot: false,
         // Give each player 1 starter item so board combat shines from turn 1
         items: [idx === 0 ? 'wrecking_ball' : NORMAL_ITEM_POOL[(idx + 1) % NORMAL_ITEM_POOL.length]],
         hasCactus: false,
@@ -1015,6 +1095,7 @@ export class BoardController {
   }
 
   private initPlayersAndScene(): void {
+    this.shownPickup = 0;
     this.clearDroppedKeys();
     this.effects.clear();
     for (const nodeId of this.reaperClaims.keys()) this.visuals.setReaperTileColor(nodeId, null);
@@ -1023,6 +1104,7 @@ export class BoardController {
     for (const p of this.players) {
       const rig = this.rigs.get(p.id) ?? createLobbyCharacter(p.colorNum, p.partyLook);
       rig.root.visible = true;
+      rig.root.scale.setScalar(BOARD_CHARACTER_SCALE);
       rig.root.rotation.set(0, 0, 0);
       this.visuals.boardGroup.add(rig.root);
       this.rigs.set(p.id, rig);
@@ -1032,6 +1114,7 @@ export class BoardController {
     this.chestNodeId = this.authoritativeBoard ? this.graph.startNode.id : this.graph.pickChestNode([this.graph.startNode.id]);
     this.weaponCacheNodeId = this.authoritativeBoard ? -1 : this.graph.pickRandomWeaponCacheNode([this.chestNodeId]);
     this.weaponCacheRespawnTurns = 0;
+    this.mineKeys = 0;
     this.bloodTideTurns = 0;
     this.wormTurns = 0;
     this.round = 1;
@@ -1041,13 +1124,13 @@ export class BoardController {
     this.lastDiceValue = 0;
     this.remainingSteps = 0;
     this.usedItemThisTurn = false;
-    this.pendingItemId = null;
+    this.itemSelection = null;
     this.activePrompt = null;
     this.routeChoices = [];
     this.boardLocomotion = 'idle';
     this.boardWalkSpeed = 0;
     this.overviewCamera = false;
-    this.overviewCenter.set(0, 0, 0);
+    this.overviewCenter.set(3, 2, 0);
     this.overviewZoom = 1;
     this.cameraYawOffset = 0;
     this.minigameStandings = [];
@@ -1127,6 +1210,7 @@ export class BoardController {
   }
 
   public toggleOverviewCamera(): void {
+    if (this.itemSelection || this.itemFocus) return;
     this.overviewCamera = !this.overviewCamera;
     sound.click();
     this.notify();
@@ -1137,14 +1221,14 @@ export class BoardController {
   }
 
   public isOverviewCameraActive(): boolean {
-    return this.phase === 'board_turn' && this.overviewCamera;
+    return this.phase === 'board_turn' && !this.itemSelection && !this.itemFocus && this.overviewCamera;
   }
 
   public panOverview(dx: number, dz: number): void {
     if (!this.isOverviewCameraActive()) return;
     const yaw = this.cameraYawOffset;
-    this.overviewCenter.x = THREE.MathUtils.clamp(this.overviewCenter.x + dx * Math.cos(yaw) + dz * Math.sin(yaw), -38, 38);
-    this.overviewCenter.z = THREE.MathUtils.clamp(this.overviewCenter.z - dx * Math.sin(yaw) + dz * Math.cos(yaw), -38, 38);
+    this.overviewCenter.x = THREE.MathUtils.clamp(this.overviewCenter.x + dx * Math.cos(yaw) + dz * Math.sin(yaw), -62, 68);
+    this.overviewCenter.z = THREE.MathUtils.clamp(this.overviewCenter.z - dx * Math.sin(yaw) + dz * Math.cos(yaw), -56, 56);
   }
 
   public scaleOverview(scale: number): void {
@@ -1185,7 +1269,7 @@ export class BoardController {
 
   private writeCheckpoint(): void {
     if (!this.lobbyMatch || this.authoritativeBoard) return;
-    saveCheckpoint({match:this.lobbyMatch, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns, reaperClaims: [...this.reaperClaims], droppedKeys: this.droppedKeys.map(d => d.state), cacheRespawn: this.weaponCacheRespawnTurns});
+    saveCheckpoint({match:this.lobbyMatch, mineKeys:this.mineKeys, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns, reaperClaims: [...this.reaperClaims], droppedKeys: this.droppedKeys.map(d => d.state), cacheRespawn: this.weaponCacheRespawnTurns});
   }
 
   /** Only show the loader while there is actual scene or asset work. */
@@ -1224,6 +1308,7 @@ export class BoardController {
         if (this.disposed || request !== this.matchRequest) return;
         const [{ MinigameHost }] = await withLoadDeadline(Promise.all([
           import('../minigames/host'),
+          preloadItems(abort.signal),
           this.authoritativeBoard ? Promise.resolve() : preloadMinigames(listMinigames().map((m) => m.id)),
         ]), abort);
         if (this.disposed || request !== this.matchRequest) return;
@@ -1301,6 +1386,7 @@ export class BoardController {
       this.minigamesCompleted=saved.games; this.nextMinigameIdx=saved.games; this.totalTurnsTaken=saved.completedTurns;
       this.reaperClaims = new Map(saved.reaperClaims ?? []);
       this.weaponCacheRespawnTurns = saved.cacheRespawn ?? 0;
+      this.mineKeys = saved.mineKeys ?? 0;
       this.clearDroppedKeys();
       for (const drop of saved.droppedKeys ?? []) {
         const owner = this.players[drop.ownerId], node = owner.nodeId;
@@ -1315,12 +1401,13 @@ export class BoardController {
       return;
     }
     this.localSession = new GameSession({ map: this.activeMap, mapData: sourceMaps[this.activeMap],
-      players: this.players.map(p => ({ sessionId: String(p.id), slot: this.turnOrder.indexOf(p.id), bot: !p.isHuman })),
+      players: this.players.map(p => ({ sessionId: String(p.id), spawnSlot: p.spawnSlot, slot: this.turnOrder.indexOf(p.id), bot: !p.isHuman })),
       generation: 1, now: () => this.totalTime * 1000, random: Math.random,
       chestKeyCost: GAME_CONFIG.chestKeyCost, operationMs: Number.MAX_SAFE_INTEGER,
     }, { mapData: sourceMaps[this.activeMap], now: () => this.totalTime * 1000, random: () => Math.random(), minDice: GAME_CONFIG.minDice, maxDice: GAME_CONFIG.maxDice });
     this.syncLocalSession();
     this.localSession.state.completedTurns = this.totalTurnsTaken;
+    this.localSession.state.mineKeys = this.mineKeys;
     this.localSession.state.round = this.round;
     this.phase = 'board_turn';
     this.updateCamera(0, true);
@@ -1398,7 +1485,7 @@ export class BoardController {
       if (p.id !== keepPositionId) rig.root.position.copy(pos);
       rig.setCactusVisible(p.hasCactus);
       rig.setNukeState(p.nukeTurns > 0);
-      rig.setHighlight(this.phase === 'board_turn' && this.getActivePlayer().id === p.id);
+      this.highlightPlayer(p.id, rig);
     }
   }
 
@@ -1423,7 +1510,7 @@ export class BoardController {
   private beginPlayerTurn(): void {
     const p = this.getActivePlayer();
     this.usedItemThisTurn = false;
-    this.pendingItemId = null;
+    this.itemSelection = null;
     this.activePrompt = null;
     this.routeChoices = [];
     this.remainingSteps = 0;
@@ -1454,68 +1541,101 @@ export class BoardController {
     }
   }
 
-  /** Human clicks an item in inventory. */
-  public requestUseItem(itemId: ItemId): void {
-    if (this.authoritativeBoard) return;
-    if (this.phase !== 'board_turn' || this.turnStep !== 'action_choice') return;
-    const p = this.getActivePlayer();
-    if (!p.isHuman) return;
-    if (this.usedItemThisTurn || p.nukeTurns > 0) return;
-    if (!p.items.includes(itemId)) return;
+  private highlightPlayer(id: number, rig: CharacterRig): void {
+    const selected = this.itemSelection?.targetId;
+    rig.setHighlight(this.phase === 'board_turn' && (selected ?? this.getActivePlayer().id) === id, selected === id);
+  }
 
-    const def = ITEMS_CATALOG[itemId];
-    sound.click();
+  private canChooseItem(): boolean {
+    return this.phase === 'board_turn' && (this.authoritativeBoard
+      ? this.authoritativeBoard.turnSessionId === this.selfSessionId && this.authoritativeBoard.phase === 'await_roll'
+      : this.getActivePlayer().isHuman);
+  }
 
-    if (def.targeting === 'select_enemy') {
-      const enemies = this.players.filter((o) => o.id !== p.id);
-      this.pendingItemId = itemId;
-      this.turnStep = 'item_targeting';
-      this.activePrompt = {
-        kind: 'target',
-        title: `选择 ${def.icon} ${def.name} 的目标`,
-        subtitle: def.shortDesc,
-        itemId,
-        options: enemies.map((e) => ({
-          id: String(e.id),
-          label: `${e.name} (HP ${e.hp}/${e.maxHp} · 🔑${e.keys})`,
-          sublabel: e.hasCactus ? '🌵 穿着仙人掌护盾' : `距宝箱 ${this.graph.shortestDistance(e.nodeId, this.chestNodeId, e.keys)} 格`,
-          accent: e.colorHex,
-        })),
-      };
-      this.notify();
+  private setSelection(selection: GameSnapshot['itemSelection']): void {
+    const board = this.authoritativeBoard;
+    if (board?.window) {
+      this.commandSink?.('preview_item', { windowId: board.window.id, itemId: selection?.itemId ?? null,
+        targetId: selection?.targetId == null ? null : this.boardSessions[selection.targetId] });
       return;
     }
+    this.itemSelection = selection;
+    this.turnStep = selection ? 'item_targeting' : 'action_choice';
+    for (const [id,rig] of this.rigs) this.highlightPlayer(id,rig);
+    this.notify();
+  }
 
-    this.executeItem(p, itemId, null);
+  public requestUseItem(itemId: ItemId): void {
+    if (!this.canChooseItem() || this.turnStep !== 'action_choice') return;
+    const p = this.getActivePlayer();
+    if ((this.authoritativeBoard?.usedItemThisTurn ?? this.usedItemThisTurn) || p.nukeTurns > 0 || !p.items.includes(itemId)) return;
+    const targets = this.itemTargets(itemId);
+    const targeted = ITEMS_CATALOG[itemId].targeting === 'select_enemy';
+    if ((targeted && !targets.length) || (this.graph.getNode(p.nodeId).type === 'home'
+      && ['spring_boots','rocket_skewer','swap_portal'].includes(itemId))) {
+      this.emitToast('家园岛只能掷出 7 或 8 点离开', 'info');
+      return;
+    }
+    const targetId = targeted ? targets.find(id=>id > p.id) ?? targets[0] : null;
+    sound.click();
+    this.setSelection({itemId,targetId});
+  }
+
+  private itemTargets(item: ItemId): number[] {
+    return this.players.filter(p => p.id !== this.getActivePlayer().id
+      && (item !== 'swap_portal' || this.graph.getNode(p.nodeId).type !== 'home')).map(p=>p.id);
+  }
+
+  public cycleItemTarget(delta: number): void {
+    const selection = this.itemSelection;
+    if (!this.canChooseItem() || selection?.targetId == null) return;
+    const ids = this.itemTargets(selection.itemId);
+    if (!ids.length) return;
+    const targetId = ids[(ids.indexOf(selection.targetId) + delta + ids.length) % ids.length];
+    if (targetId !== selection.targetId) this.setSelection({...selection,targetId});
+  }
+
+  // Screen-space stick direction, measured from the user rather than the previewed player.
+  public aimItem(x: number, y: number, commit = false): number | null {
+    const selection = this.itemSelection;
+    if (!this.canChooseItem() || selection?.targetId == null || Math.hypot(x,y) < .24) return null;
+    const yaw = this.cameraYawOffset;
+    const dx = x * Math.cos(yaw) + y * Math.sin(yaw);
+    const dz = y * Math.cos(yaw) - x * Math.sin(yaw);
+    const from = this.getSlotWorldPos(this.getActivePlayer());
+    let targetId = selection.targetId, best = -Infinity;
+    for (const id of this.itemTargets(selection.itemId)) {
+      const pos = this.getSlotWorldPos(this.players[id]);
+      const a = pos.x - from.x, b = pos.z - from.z;
+      const score = (dx * a + dz * b) / (Math.hypot(a,b) || 1);
+      if (score > best) { best = score; targetId = id; }
+    }
+    if (commit && targetId !== selection.targetId) this.setSelection({...selection,targetId});
+    return targetId;
+  }
+
+  public confirmItem(): void {
+    if (!this.canChooseItem() || !this.itemSelection) return;
+    const {itemId,targetId} = this.itemSelection;
+    if (this.authoritativeBoard) {
+      this.useOnlineItem(itemId,targetId === null ? null : this.boardSessions[targetId]);
+      return;
+    }
+    this.itemSelection = null;
+    this.executeItem(this.getActivePlayer(),itemId,targetId === null ? null : this.players[targetId]);
   }
 
   public cancelPrompt(): void {
-    if (this.turnStep === 'item_targeting') {
-      this.pendingItemId = null;
-      this.activePrompt = null;
-      this.turnStep = 'action_choice';
+    if (this.canChooseItem() && this.itemSelection) {
+      this.setSelection(null);
       sound.click();
-      this.notify();
     }
   }
 
-  /** Human selects an option in any active modal prompt (target / branch / chest / reaper). */
   public resolvePromptChoice(optionId: string): void {
-    if (this.authoritativeBoard) return;
-    if (!this.activePrompt) return;
+    if (this.authoritativeBoard || !this.activePrompt) return;
     const kind = this.activePrompt.kind;
-    const p = this.getActivePlayer();
     sound.click();
-
-    if (kind === 'target' && this.pendingItemId) {
-      const targetId = Number(optionId);
-      const target = this.players.find((pl) => pl.id === targetId) ?? null;
-      const itemToUse = this.pendingItemId;
-      this.pendingItemId = null;
-      this.activePrompt = null;
-      this.executeItem(p, itemToUse, target);
-      return;
-    }
 
     if (this.localSession && (kind === 'chest' || kind === 'reaper')) {
       this.activePrompt = null;
@@ -1531,93 +1651,59 @@ export class BoardController {
     const draft = structuredClone(this.localSession.state);
     let result: ItemResult;
     try { result = useItem(draft, String(user.id), itemId, target ? String(target.id) : null, this.extensionDependencies()); }
-    catch { return; }
+    catch {
+      this.setSelection(null);
+      this.rollDice();
+      return;
+    }
     Object.assign(this.localSession.state, draft);
-    this.presentDamageEvents(result.events);
     const fromPos = this.getSlotWorldPos(user).clone();
     const targetPos = target ? this.getSlotWorldPos(target).clone() : fromPos;
-    this.projectLocalSession();
+    // Keep the victim at the impact point until the reaction has played, even on a lethal hit.
+    if (!target) {
+      this.presentDamageEvents(result.events);
+      this.projectLocalSession();
+    }
     const def = ITEMS_CATALOG[itemId];
     this.turnStep = 'item_animating';
     this.notify();
 
-    if (itemId === 'health_kit') {
-      sound.heal();
-      // 生命值已由共享规则提交，表现不再结算。
-      this.effects.spawnRingBurst(this.getSlotWorldPos(user), 0x48d597);
-      this.emitToast(`${user.name} 使用急救包，恢复至 ${user.hp} HP！`, 'good');
-      this.scheduleAfter(0.55, () => this.afterItemFinished(user, def.allowsRollAfterUse));
-      return;
-    }
-
-    if (itemId === 'cactus_disguise') {
-      sound.heal();
-      // 护盾状态已由共享规则提交。
-      this.rigs.get(user.id)?.setCactusVisible(true);
-      this.effects.spawnRingBurst(this.getSlotWorldPos(user), 0x4f803f);
-      this.emitToast(`${user.name} 套上战术仙人掌伪装！`, 'good');
-      this.scheduleAfter(0.5, () => this.afterItemFinished(user, def.allowsRollAfterUse));
-      return;
-    }
-
+    const duration = this.effects.use(itemId, fromPos, targetPos, result.route.map(n=>this.nodePosition(n)));
+    if (target) this.focusItem(targetPos, duration);
     if (itemId === 'rocket_skewer') {
       sound.rocket();
       this.emitToast(`${user.name} 骑上火箭串烧直冲宝箱！`, 'gold');
       this.runRocketSkewer(user, result.route, fromPos);
       return;
     }
-
-    if (itemId === 'swap_portal' && target) {
-      sound.portal();
-      this.effects.spawnRingBurst(fromPos, 0x8e62c4);
-      this.effects.spawnRingBurst(targetPos, 0x8e62c4);
-      this.refreshPathGuide();
-      this.emitToast(`${user.name} 使用交换传送门，本回合不可掷骰。`, 'gold');
-      this.scheduleAfter(0.75, () => this.afterItemFinished(user, false));
-      return;
-    }
-
-    if (itemId === 'wrecking_ball' && target) {
-      const targetPos = this.getSlotWorldPos(target);
-      this.effects.spawnWreckingBallFx(targetPos, () => {
-        sound.explosion();
-        this.afterItemFinished(user, def.allowsRollAfterUse);
-      });
-      this.emitToast(`${user.name} 召唤天降破坏球砸向 ${target.name}！`, 'danger');
-      return;
-    }
-
-    if (itemId === 'boxing_glove' && target) {
-      const startPos = this.getSlotWorldPos(user);
-      const endPos = this.getSlotWorldPos(target);
-      this.effects.spawnGloveProjectileFx(startPos, endPos, () => {
-        sound.explosion();
-        this.afterItemFinished(user, def.allowsRollAfterUse);
-      });
-      this.emitToast(`${user.name} 轰出致命拳击手套击向 ${target.name}！`, 'danger');
-      return;
-    }
-
-    if (itemId === 'giga_laser' && target) {
-      const endPos = this.getSlotWorldPos(target);
-      sound.laser();
-      this.effects.spawnLaserFx(endPos, () => {
-        this.afterItemFinished(user, def.allowsRollAfterUse);
-      });
-      this.emitToast(`${user.name} 启动天基终极激光蒸发 ${target.name}！`, 'danger');
-      return;
-    }
-
-    if (itemId === 'nuke_barrel' && target) {
-      const endPos = this.getSlotWorldPos(target);
-      this.effects.spawnRingBurst(endPos, 0x90e038);
-      sound.hit();
-      this.emitToast(`${user.name} 向 ${target.name} 使用核废料桶。`, 'danger');
-      this.scheduleAfter(0.65, () => this.afterItemFinished(user, def.allowsRollAfterUse));
-      return;
-    }
-
-    this.afterItemFinished(user, def.allowsRollAfterUse);
+    if (itemId === 'swap_portal') sound.portal();
+    else if (itemId === 'giga_laser') sound.laser();
+    else if (itemId === 'health_kit' || itemId === 'cactus_disguise') sound.heal();
+    else if (itemId === 'star_pouch' || itemId === 'key_magnet') sound.keyPickup();
+    else if (itemId === 'spring_boots') sound.boardDiceJump();
+    else if (!result.events.length) sound.hit();
+    const detail = itemId === 'spring_boots' ? '下次掷骰额外前进 3 步' : itemId === 'health_kit' ? `生命恢复至 ${user.hp}`
+      : itemId === 'key_magnet' || itemId === 'star_pouch' ? `钥匙 +${result.gained}` : target ? `目标：${target.name}` : '护盾已生效';
+    this.emitToast(`${user.name} 使用${def.name}，${detail}`, 'gold');
+    const started = this.totalTime;
+    const impact = this.effects.impactTime(itemId);
+    let hitPending = !!target && result.events.length > 0;
+    this.activeTask = () => {
+      const elapsed = this.totalTime - started;
+      if (hitPending && elapsed >= impact) {
+        hitPending = false;
+        this.presentDamageEvents(result.events);
+        if (itemId !== 'giga_laser') sound.hit();
+      }
+      if (elapsed < duration + (target ? ITEM_HOLD_SECONDS : 0)) return false;
+      this.activeTask = null;
+      if (target) {
+        this.projectLocalSession();
+        this.refreshPathGuide();
+      }
+      this.afterItemFinished(user, def.allowsRollAfterUse);
+      return false;
+    };
   }
 
   private runRocketSkewer(user: PlayerState, route: number[], fromPosition: THREE.Vector3): void {
@@ -1629,20 +1715,11 @@ export class BoardController {
     let stepIdx = 0;
     this.rigs.get(user.id)!.root.position.copy(fromPosition);
 
-    // Attach temporary 3D red rocket mesh
-    const rocketMesh = new THREE.Mesh(
-      new THREE.ConeGeometry(0.32, 1.35, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe0523b, roughness: 0.35 }),
-    );
-    rocketMesh.rotation.x = Math.PI / 2;
-    rocketMesh.position.set(0, 0.7, 0.3);
     const rig = this.rigs.get(user.id)!;
-    rig.root.add(rocketMesh);
 
     const advanceOne = () => {
       if (stepIdx >= route.length) {
         this.activeTask = null;
-        rig.root.remove(rocketMesh);
         this.refreshPathGuide();
         this.afterItemFinished(user, true);
         return;
@@ -1700,6 +1777,7 @@ export class BoardController {
 
   /** Trigger dice roll (real human button / Space key, or AI turn). */
   public rollDice(): void {
+    if (this.itemSelection) return;
     if (this.authoritativeBoard) {
       const board = this.authoritativeBoard;
       if (this.phase === 'board_turn' && board.phase === 'await_roll' && board.turnSessionId === this.selfSessionId) this.commandSink?.('roll_dice', board.window ? { windowId: board.window.id } : {});
@@ -1730,7 +1808,10 @@ export class BoardController {
     const entry = continuingWalk && this.boardWalkEntry?.to === edge.to ? this.boardWalkEntry.control : undefined;
     this.boardWalkEntry = null;
     this.boardLocomotion = cannon ? 'jump' : 'walk';
-    if (cannon || !continuingWalk) this.boardWalkSpeed = 0;
+    if (cannon || !continuingWalk) {
+      this.boardWalkSpeed = 0;
+      this.walkCarry = 0;
+    }
     if (edge.keyCost && edge.keyCost > 0) {
       sound.cannonFire();
       this.emitToast(`${p.name} 花费 ${edge.keyCost} 钥匙发射海盗大炮！`, 'gold');
@@ -1758,17 +1839,19 @@ export class BoardController {
     }
     const motion = this.makeBoardMotion(rig.root, points, curve);
     let elapsed = 0;
-    let distance = 0;
+    let distance = this.walkCarry;
+    this.walkCarry = 0;
 
     this.activeTask = (dt) => {
       let t: number;
+      if (!cannon) dt *= this.walkRate;
       if (cannon) {
         elapsed += dt;
         t = Math.min(1, elapsed / 1.3);
       } else {
         const previousSpeed = this.boardWalkSpeed;
         this.boardWalkSpeed = Math.min(BOARD_WALK_SPEED, previousSpeed + BOARD_WALK_ACCELERATION * dt);
-        distance = Math.min(motion.length, distance + (previousSpeed + this.boardWalkSpeed) * 0.5 * dt);
+        distance += (previousSpeed + this.boardWalkSpeed) * 0.5 * dt;
         t = motion.length - distance < 0.002 ? 1 : distance / motion.length;
       }
       motion.sample(t, cannon ? Math.sin(t * Math.PI) * 7 : 0, dt);
@@ -1776,12 +1859,13 @@ export class BoardController {
         this.activeTask = null;
         p.nodeId = edge.to;
         this.assignStandingPosition(p, to);
-        this.projectLocalSession();
         this.checkPassWeaponCache(p, edge.to);
-        this.syncLocalSession();
         this.localSession!.continue();
+        const state = this.localSession!.state;
+        const continuing = !cannon && state.phase === 'moving' && state.remainingSteps > 0;
+        this.walkCarry = continuing ? Math.max(0, distance - motion.length) : 0;
         this.consumeLocalTurn();
-        if (this.turnStep !== 'moving' || this.phase !== 'board_turn') {
+        if (!continuing || this.turnStep !== 'moving' || this.phase !== 'board_turn') {
           this.boardLocomotion = 'idle';
           this.boardWalkSpeed = 0;
         }
@@ -1827,9 +1911,7 @@ export class BoardController {
   }
 
   private checkPassWeaponCache(p: PlayerState, nodeId: number): void {
-    this.syncLocalSession();
     const item = collectAt(this.localSession!.state, String(p.id), nodeId, Math.random) as ItemId | undefined;
-    this.projectLocalSession();
     if (item) {
       sound.chestFanfare();
       this.emitToast(`${p.name} 获得武器补给【${ITEMS_CATALOG[item].name}】`, 'gold');
@@ -1884,9 +1966,7 @@ export class BoardController {
   private spawnDroppedKeys(victim: PlayerState, amount: number): void {
     const node = this.graph.getNode(victim.nodeId);
     const mesh = createDroppedKeyMesh();
-    const ox = Math.sin(this.nextDropKeyId * 2.4) * 0.45;
-    const oz = Math.cos(this.nextDropKeyId * 2.4) * 0.45;
-    mesh.position.set(node.x + ox, node.y + 0.05, node.z + oz);
+    mesh.position.set(node.x, node.y + .26, node.z);
     this.visuals.boardGroup.add(mesh);
 
     this.droppedKeys.push({
@@ -2056,19 +2136,14 @@ export class BoardController {
     }
     this.winnerId = ranked[0].id;
 
-    // Move character rigs onto the 3D podium stands (4th goes into pirate cage!)
-    const podiumCoords = [
-      new THREE.Vector3(0, 1.5, 60),
-      new THREE.Vector3(-2.0, 1.0, 60),
-      new THREE.Vector3(2.0, 0.65, 60),
-      new THREE.Vector3(4.1, 0.14, 60.6),
-    ];
+    this.podiumOrder = ranked;
 
     ranked.forEach((p, idx) => {
       const rig = this.rigs.get(p.id)!;
       this.visuals.boardGroup.remove(rig.root);
+      rig.root.scale.setScalar(idx < 3 ? 1 : .86);
       this.scene.add(rig.root);
-      rig.root.position.copy(podiumCoords[idx] ?? new THREE.Vector3((idx - 5.5) * 1.55, 0.1, 57.1));
+      rig.root.position.copy(podiumPlace(idx, ranked.length));
       rig.root.rotation.set(0, 0, 0);
       rig.setCactusVisible(false);
       rig.setNukeState(false);
@@ -2076,6 +2151,7 @@ export class BoardController {
     });
 
     this.phase = 'podium';
+    this.updateCamera(0,true);
     sound.chestFanfare();
     this.notify();
   }
@@ -2115,7 +2191,11 @@ export class BoardController {
         const def = ITEMS_CATALOG[chosenItem];
         if (def.targeting === 'select_enemy') {
           const target = this.pickBestAiTarget(p);
-          this.executeItem(p, chosenItem, target);
+          this.setSelection({itemId:chosenItem,targetId:target.id});
+          this.scheduleAfter(.86, () => {
+            this.itemSelection = null;
+            this.executeItem(p, chosenItem, target);
+          });
         } else {
           this.executeItem(p, chosenItem, null);
         }
@@ -2136,6 +2216,9 @@ export class BoardController {
     if (p.keys >= 30 && !p.hasCactus && p.items.includes('cactus_disguise')) return 'cactus_disguise';
     if (p.items.includes('boxing_glove')) return 'boxing_glove';
     if (p.items.includes('wrecking_ball')) return 'wrecking_ball';
+    if (p.items.includes('key_magnet')) return 'key_magnet';
+    if (p.items.includes('star_pouch')) return 'star_pouch';
+    if (p.items.includes('spring_boots')) return 'spring_boots';
     if (p.items.includes('swap_portal')) {
       const myDist = this.graph.shortestDistance(p.nodeId, this.chestNodeId, p.keys);
       const leader = this.pickBestAiTarget(p);
@@ -2187,6 +2270,7 @@ export class BoardController {
   public update(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
     this.totalTime += clampedDt;
+    if (this.itemFocus && this.totalTime >= this.itemFocus.until) this.itemFocus = null;
 
     if (this.phase === 'loading') return;
     if (this.phase === 'title') {
@@ -2209,12 +2293,12 @@ export class BoardController {
     // 联机帧只播放权威快照，不在客户端执行棋盘规则。
     if (this.authoritativeBoard) {
       if (this.onlineMinigame) this.minigame.update(clampedDt, this.totalTime);
-      this.visuals.updateVisuals(this.totalTime, this.overviewCamera);
+      this.visuals.updateVisuals(this.totalTime, this.overviewCamera, this.mineKeys);
       if (this.phase === 'board_turn' && !this.onlineMinigame && !this.onlineFinal) this.updateOnlineBoardMotion(clampedDt);
       else {
         this.clearOnlineBoardMotion();
         for (const player of this.players) {
-          const motion = this.onlineFinal ? player.id === this.winnerId ? 'victory' : 'defeated' : 'idle';
+          const motion = this.onlineFinal && player.id === this.winnerId ? 'victory' : 'idle';
           this.rigs.get(player.id)?.updateMotion(this.totalTime + player.id * 0.9, motion, 0, 1);
         }
       }
@@ -2237,20 +2321,21 @@ export class BoardController {
       } else if (active.isHuman && (this.lobbyMatch ? this.lobbyMatch.rules.turnSeconds > 0 : this.preset.id === 'quick')) {
         // Blitz mode authentic Turn-Length auto timer (player can always act manually earlier)
         if (
-          this.turnStep === 'action_choice' ||
+          this.turnStep === 'action_choice' || this.turnStep === 'item_targeting' ||
           this.turnStep === 'chest_choice' ||
           this.turnStep === 'reaper_choice'
         ) {
           this.humanAutoTimer -= clampedDt;
           if (this.humanAutoTimer <= 0) {
-            this.handleHumanTimeout();
+            if (this.itemSelection) { this.cancelPrompt(); this.rollDice(); }
+            else this.handleHumanTimeout();
           }
         }
       }
     }
 
     if (this.visuals.boardGroup.visible) {
-      this.visuals.updateVisuals(this.totalTime, this.overviewCamera);
+      this.visuals.updateVisuals(this.totalTime, this.overviewCamera, this.mineKeys);
     }
 
     const active = this.phase === 'board_turn' ? this.getActivePlayer() : null;
@@ -2258,7 +2343,7 @@ export class BoardController {
     const diceJumpExitTime = active ? this.rigs.get(active.id)?.diceJumpExitTime ?? 0 : 0;
     if (roll) roll.elapsed += clampedDt;
     const showDice = this.turnStep === 'action_choice' || (roll && !roll.revealed);
-    this.boardDice?.update(clampedDt, this.camera, active && showDice ? this.rigs.get(active.id)?.root.position : undefined);
+    this.updateBoardDice(clampedDt, active && showDice ? this.rigs.get(active.id)?.root.position : undefined);
 
     if (this.visuals.boardGroup.visible || this.visuals.podiumGroup.visible) {
       for (const p of this.players) {
@@ -2273,16 +2358,18 @@ export class BoardController {
           if (roll && roll.elapsed < diceJumpExitTime) motion = 'diceJump';
           if (this.turnStep === 'moving') motion = this.boardLocomotion === 'jump' ? 'fall' : this.boardLocomotion;
         } else if (this.phase === 'podium') {
-          motion = p.id === this.winnerId ? 'victory' : 'defeated';
+          motion = p.id === this.winnerId ? 'victory' : 'idle';
         }
-        const walkRate = motion === 'walk' ? this.boardWalkSpeed / BOARD_WALK_SPEED : 1;
+        const walkRate = motion === 'walk' ? this.walkRate * this.boardWalkSpeed / BOARD_WALK_SPEED : 1;
         const event = rig.updateMotion(this.totalTime + p.id * 0.9, motion, flash, walkRate);
         if (event === 'diceImpact' && p.id === active?.id && roll && !roll.revealed) {
           roll.revealed = true;
           this.boardDice?.reveal(roll.value, this.camera);
           sound.boardDicePop();
-          this.lastDiceValue = this.remainingSteps = roll.value;
-          this.emitToast(`${p.name} 掷出了 ${roll.value} 点！`, 'info');
+          this.lastDiceValue = roll.value;
+          this.remainingSteps = this.localSession?.state.remainingSteps ?? roll.value;
+          const bonus = this.remainingSteps - roll.value;
+          this.emitToast(`${p.name} 掷出了 ${roll.value} 点！${bonus ? `弹簧靴 +${bonus} 步` : ''}`, 'info');
           this.notify();
         }
       }
@@ -2311,25 +2398,26 @@ export class BoardController {
       this.camTargetPos.copy(pose.pos);
       this.camTargetLook.copy(pose.lookAt);
     } else if (this.phase === 'podium' || this.phase === 'awards') {
-      this.camTargetPos.set(0.7, 4.8, 69.5);
-      this.camTargetLook.set(0.7, 1.4, 60);
-    } else if (this.overviewCamera) {
-      const fit = Math.min(2.1, Math.max(1, 1.08 / this.camera.aspect)) * this.overviewZoom;
-      this.camTargetPos.set(Math.sin(this.cameraYawOffset) * 28 * fit, 68 * fit, Math.cos(this.cameraYawOffset) * 28 * fit).add(this.overviewCenter);
+      const fit = Math.max(1, .99 / this.camera.aspect);
+      this.camTargetPos.set(0, 1.15 + 6.9 * fit, 60 + 12.5 * fit);
+      this.camTargetLook.set(0, 1.15, 60);
+    } else if (this.isOverviewCameraActive()) {
+      const fit = Math.max(1, 1.18 / this.camera.aspect) * this.overviewZoom;
+      this.camTargetPos.set(Math.sin(this.cameraYawOffset) * 44 * fit, 154 * fit, Math.cos(this.cameraYawOffset) * 44 * fit).add(this.overviewCenter);
       this.camTargetLook.copy(this.overviewCenter);
     } else {
       const active = this.getActivePlayer();
-      const rig = this.rigs.get(active.id);
-      const focus = rig ? rig.root.position : new THREE.Vector3();
-      const fit = Math.max(1, 0.9 / this.camera.aspect);
-      const dist = 9.2 * fit;
+      const rig = this.rigs.get(this.itemSelection?.targetId ?? active.id);
+      const focus = this.itemFocus?.position ?? rig?.root.position ?? new THREE.Vector3();
+      const fit = Math.max(1, 0.9 / this.camera.aspect) * (this.turnStep === 'branch_choice' ? 1.15 : 1);
+      const dist = 10.35 * fit;
       const yaw = this.cameraYawOffset;
       this.camTargetPos.set(
         focus.x + Math.sin(yaw) * dist,
-        focus.y + 10.4 * fit,
+        focus.y + 10.9 * fit,
         focus.z + Math.cos(yaw) * dist,
       );
-      this.camTargetLook.set(focus.x, focus.y + 0.7, focus.z);
+      this.camTargetLook.set(focus.x, focus.y + 1.33, focus.z);
     }
 
     const lerpRate = snap ? 1 : 1 - Math.exp(-5.5 * dt);
@@ -2337,6 +2425,16 @@ export class BoardController {
     this.cameraLook.lerp(this.camTargetLook, lerpRate);
     this.camera.lookAt(this.cameraLook);
     this.camera.updateMatrixWorld();
+  }
+
+  public podiumOrder: PlayerState[] = [];
+
+  public getNameAnchors() {
+    if (this.phase !== 'board_turn' && this.phase !== 'podium') return [];
+    return this.players.flatMap(p => {
+      const root = this.rigs.get(p.id)?.root;
+      return root?.visible ? [{player:p, position:root.position, height:1.9 * root.scale.y}] : [];
+    });
   }
 
   public getSnapshot(): GameSnapshot & { boardTrial: BoardTrialState | null; boardTrialCanAct: boolean } {
@@ -2361,14 +2459,18 @@ export class BoardController {
       targetGoblets: this.preset.targetGoblets,
       activePlayerId: active ? active.id : 0,
       humanPlayerId: this.authoritativeBoard ? this.boardSessions.indexOf(this.selfSessionId) : 0,
+      usedItemThisTurn: this.authoritativeBoard?.usedItemThisTurn ?? this.usedItemThisTurn,
+      itemSelection: this.itemSelection,
+      stepBonus: this.authoritativeBoard?.stepBonus ?? this.localSession?.state.stepBonus ?? 0,
       lastDiceValue: this.lastDiceValue,
       remainingSteps: this.remainingSteps,
       chestNodeId: this.chestNodeId,
       weaponCacheNodeId: this.weaponCacheNodeId,
       weaponCacheRespawnTurns: this.weaponCacheRespawnTurns,
+      mineKeys: this.mineKeys,
       bloodTideTurns: this.bloodTideTurns,
       wormTurns: this.wormTurns,
-      overviewCamera: this.overviewCamera,
+      overviewCamera: this.isOverviewCameraActive(),
       minigameId: this.minigameEngine?.getActiveId() ?? null,
       minigameTimeLeft: this.minigameEngine?.getTimeLeft() ?? 0,
       minigameAliveCount: this.minigameEngine?.getAliveCount() ?? 0,

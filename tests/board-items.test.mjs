@@ -32,7 +32,7 @@ for (const map of Object.keys(maps)) test(`C2 ${map} 八种道具共享核心、
     if (item === 'swap_portal') assert.equal(s.completedTurns,1);
     if (item === 'boxing_glove' || item === 'giga_laser') {
       assert.equal(s.players.b.hp,30); assert.equal(s.droppedKeys[0].ownerId,'b');
-      assert.equal(maps[map].nodes[s.players.b.nodeId].kind,11);
+      assert.equal(s.players.b.nodeId,s.spawnNodes.b);
     }
     if (item === 'wrecking_ball') assert.equal(s.players.b.hp,18);
   }

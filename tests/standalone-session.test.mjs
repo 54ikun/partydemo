@@ -254,7 +254,7 @@ test('普通独立大厅创建显式board，棋盘开局使用带序号的网络
 });
 
 test('C1真实UI渲染使用权威窗口费用，而非固定40或10', () => {
-  const source = readFileSync(new URL('../src/game/uiController.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_ENABLE_CRAFT_ONLINE', 'undefined');
+  const source = readFileSync(new URL('../src/game/uiController.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.VITE_ENABLE_CRAFT_ONLINE', 'undefined').replaceAll('import.meta.env.BASE_URL', "'./'");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const exports = {};
   vm.runInNewContext(compiled, { exports, require: () => ({}) });

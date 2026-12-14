@@ -2,6 +2,11 @@ import { LANDING_RULES } from './board-rewards.mjs';
 
 export const CANNON_KEY_COST = 10;
 
+export function spawnForSlot(nodes, slot) {
+  const seat = nodes.findIndex(n => n.kind === 1 && n.slot === slot);
+  return seat >= 0 ? seat : nodes.findIndex(n => n.kind === 1);
+}
+
 export function spaceAmount(kind) {
   return kind === 2 || kind === 4 ? LANDING_RULES.smallReward : LANDING_RULES.largeReward;
 }
@@ -24,7 +29,7 @@ export function boardDistance(nodes, from, to, keys = 0) {
 }
 export function pickChest(nodes, occupied, previous = -1, random = Math.random) {
   const candidates = nodes.map((node, id) => ({ node, id }))
-    .filter(({ node, id }) => node.kind !== 0 && node.kind !== 11 && id !== previous && node.edges.filter(([, t]) => t !== 2).length === 1)
+    .filter(({ node, id }) => ([2,3,4,5,6,8,9,10].includes(node.kind) || node.kind === 1 && node.slot === undefined) && node.zone !== 'Dock' && id !== previous && node.edges.filter(([, t]) => t !== 2).length === 1)
     .map(({ id }) => ({ id, distance: Math.min(...occupied.map(from => boardDistance(nodes, from, id, CANNON_KEY_COST))) }))
     .sort((a, b) => b.distance - a.distance).slice(0, 15);
   if (!candidates.length) throw new Error('地图缺少合法宝箱位置');

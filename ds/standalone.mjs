@@ -15,7 +15,8 @@ export class StandalonePartyRoom extends Room {
   onCreate(options = {}) {
     // 传输容量独立于领域席位，满席时仍允许凭据接管旧连接。
     this.maxClients = 32;
-    this.autoDispose = false;
+    // Allow the first seat reservation to complete before empty-room cleanup.
+    this.autoDispose = true;
     this.credentials = new Map();
     this.bindings = new Map();
     this.session = createNetworkSession({ maps, diceRules, boardRules: { maxHp: gameConfig.maxHp, startKeys: gameConfig.startKeys, chestKeyCost: gameConfig.chestKeyCost, operationMs: gameConfig.operationMs, weaponCacheRespawnTurns: gameConfig.weaponCacheRespawnTurns, ...this.boardRules }, ...this.recoveryOptions });
@@ -29,7 +30,7 @@ export class StandalonePartyRoom extends Room {
         }
         this.broadcastSnapshot();
       }
-      if (!Object.keys(this.lobby.players).length && !this.clients.length) void this.disconnect();
+      if (!this.autoDispose && !Object.keys(this.lobby.players).length && !this.clients.length) void this.disconnect();
     }, 50);
     this.onMessage('request_snapshot', client => {
       const gate = this.gates.get(client.sessionId);
@@ -66,6 +67,7 @@ export class StandalonePartyRoom extends Room {
       const result = this.session.join(auth.id, options?.name);
       if (!result.ok) throw new ServerError(400, result.error);
     } else if (!this.session.resume(auth.id)) throw new ServerError(400, 'RECOVERY_EXPIRED');
+    this.autoDispose = false;
     const old = this.credentials.get(auth.token)?.client;
     if (old && old !== client) {
       this.bindings.delete(old.sessionId);

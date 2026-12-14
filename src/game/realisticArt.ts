@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildAstralPodium } from './astralPodium';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { fetchAsset } from '../domain/asset-load.mjs';
 import { attachOptionalGlbSlot } from './assetSlots';
@@ -6,10 +7,6 @@ import type { BoardGraph } from './boardGraph';
 import { boardAssetUrl } from './boardMaps';
 import { getRealisticTextureBank, type RealisticTextureBank } from './pbrTextures';
 
-function hash1(n: number): number {
-  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
-  return s - Math.floor(s);
-}
 
 function makeStandardMat(
   pack: { map: THREE.DataTexture; normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture },
@@ -43,285 +40,12 @@ export interface BoardVisualHandles {
   weaponCacheGroup: THREE.Group;
   podiumGroup: THREE.Group;
   fxGroup: THREE.Group;
-  updateVisuals(time: number, overview: boolean): void;
+  updateVisuals(time: number, overview: boolean, mineKeys: number): void;
   setReaperTileColor(nodeId: number, ownerColorHex: string | null): void;
   updatePathGuide(nodeIds: number[]): void;
   dispose?(): void;
 }
 
-/**
- * Sculpted heightfield Caribbean island: organic rocky cliff skirts, sloping damp beach sand,
- * vertex-color terrain blending (wet rock -> golden sand -> coastal turf) with PBR normal maps.
- */
-function buildSculptedIsland(
-  cx: number,
-  cz: number,
-  rx: number,
-  rz: number,
-  plateauY: number,
-  sandOnly: boolean,
-  seed: number,
-  tex: RealisticTextureBank,
-): THREE.Group {
-  const g = new THREE.Group();
-  const segAng = 56;
-  const segRad = 14;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const colDeepRock = new THREE.Color(0x4c473f);
-  const colWetSand = new THREE.Color(0xa68961);
-  const colDrySand = new THREE.Color(0xd9c298);
-  const colGrass = new THREE.Color(0x55733b);
-  const colMoss = new THREE.Color(0x6d7d40);
-  const tmpCol = new THREE.Color();
-
-  const coastJitter = (ang: number) =>
-    1 +
-    Math.sin(ang * 3 + seed) * 0.065 +
-    Math.cos(ang * 5 - seed * 1.7) * 0.04 +
-    Math.sin(ang * 9 + seed * 2.3) * 0.022;
-
-  for (let ir = 0; ir <= segRad; ir++) {
-    const t = ir / segRad; // 0 = center, 1 = submerged seabed skirt
-    for (let ia = 0; ia <= segAng; ia++) {
-      const ang = (ia / segAng) * Math.PI * 2;
-      const jitter = coastJitter(ang);
-      const radiusFactor = t * (0.98 + t * 0.22) * jitter;
-      const lx = Math.cos(ang) * rx * radiusFactor;
-      const lz = Math.sin(ang) * rz * radiusFactor;
-
-      // Height profile: flat playable plateau inside t < 0.72, cliff/beach slope outside
-      let y = plateauY;
-      const micro =
-        Math.sin((cx + lx) * 0.55 + seed) * Math.cos((cz + lz) * 0.55 - seed) * 0.035;
-
-      if (t <= 0.72) {
-        y = plateauY - 0.06 + micro * (1 - t * 0.6);
-      } else if (t <= 0.88) {
-        const k = (t - 0.72) / 0.16;
-        const smooth = k * k * (3 - 2 * k);
-        const cliffNoise = Math.sin(ang * 11 + seed) * 0.06 * k;
-        y = THREE.MathUtils.lerp(plateauY - 0.06, 0.08, smooth) + cliffNoise;
-      } else {
-        const k = (t - 0.88) / 0.12;
-        y = THREE.MathUtils.lerp(0.08, -1.6, k);
-      }
-
-      positions.push(cx + lx, y, cz + lz);
-      uvs.push((cx + lx) * 0.16, (cz + lz) * 0.16);
-
-      // Realistic terrain color stratification
-      if (sandOnly) {
-        if (y < 0.04) tmpCol.copy(colWetSand).lerp(colDeepRock, 0.3);
-        else tmpCol.copy(colWetSand).lerp(colDrySand, THREE.MathUtils.clamp((y - 0.02) / 0.22, 0, 1));
-      } else {
-        if (y < 0.05) {
-          tmpCol.copy(colDeepRock);
-        } else if (t > 0.79) {
-          const rockMask = Math.sin(ang * 4 + seed) * 0.5 + 0.5;
-          tmpCol.copy(colWetSand).lerp(colDeepRock, rockMask * 0.65);
-        } else if (t > 0.68) {
-          const k = (t - 0.68) / 0.11;
-          tmpCol.copy(colGrass).lerp(colDrySand, k);
-        } else {
-          const patch = Math.sin((cx + lx) * 0.35 + seed) * Math.cos((cz + lz) * 0.32) * 0.5 + 0.5;
-          tmpCol.copy(colGrass).lerp(colMoss, patch);
-        }
-      }
-      colors.push(tmpCol.r, tmpCol.g, tmpCol.b);
-    }
-  }
-
-  const stride = segAng + 1;
-  for (let ir = 0; ir < segRad; ir++) {
-    for (let ia = 0; ia < segAng; ia++) {
-      const a = ir * stride + ia;
-      const b = a + 1;
-      const c = (ir + 1) * stride + ia;
-      const d = c + 1;
-      // Counter-clockwise winding facing +Y (upward normals)
-      indices.push(a, b, c);
-      indices.push(b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  const mat = makeStandardMat(sandOnly ? tex.sand : tex.grass, {
-    color: 0xffffff,
-    roughness: 0.92,
-    normalScale: 0.95,
-    vertexColors: true,
-  });
-
-  const terrain = new THREE.Mesh(geo, mat);
-  terrain.receiveShadow = true;
-  terrain.castShadow = true;
-  g.add(terrain);
-
-  // Scatter realistic seamless coastal basalt boulders around the island cliff shoreline
-  const rockMat = makeStandardMat(tex.cliff, { color: 0x928c82, roughness: 0.88, normalScale: 1.35 });
-  const rockCount = sandOnly ? 4 : 8;
-  for (let i = 0; i < rockCount; i++) {
-    const a = (i / rockCount) * Math.PI * 2 + seed * 0.7;
-    const jitter = coastJitter(a);
-    const rr = 0.88 + hash1(seed * 13 + i) * 0.1;
-    const bx = cx + Math.cos(a) * rx * rr * jitter;
-    const bz = cz + Math.sin(a) * rz * rr * jitter;
-    const baseRadius = 0.48 + hash1(seed * 29 + i) * 0.48;
-    const rockGeo = new THREE.IcosahedronGeometry(baseRadius, 2);
-    const rp = rockGeo.attributes.position;
-    const pPhase = seed * 0.73 + i * 1.91;
-    for (let v = 0; v < rp.count; v++) {
-      const vx = rp.getX(v);
-      const vy = rp.getY(v);
-      const vz = rp.getZ(v);
-      // Continuous spatial displacement (keeps shared vertices watertight with zero cracks)
-      const disp =
-        1 +
-        0.18 * Math.sin(vx * 3.4 + pPhase) * Math.cos(vy * 3.1 - pPhase) +
-        0.12 * Math.cos(vz * 4.2 + vx * 2.1 + pPhase * 0.5);
-      rp.setXYZ(v, vx * disp * 1.18, vy * disp * 0.68, vz * disp);
-    }
-    rockGeo.computeVertexNormals();
-    const rock = new THREE.Mesh(rockGeo, rockMat);
-    rock.position.set(bx, 0.08, bz);
-    rock.rotation.set(hash1(i) * 0.3, hash1(i + 5) * Math.PI, hash1(i + 9) * 0.3);
-    rock.castShadow = true;
-    rock.receiveShadow = true;
-    g.add(rock);
-  }
-
-  // Lush coastal tropical ferns / bushes along inland rim (only on vegetated islands)
-  if (!sandOnly) {
-    const bushMat = makeStandardMat(tex.grass, { color: 0x3b5e28, roughness: 0.86, normalScale: 0.9 });
-    const bushCount = 6;
-    for (let i = 0; i < bushCount; i++) {
-      const a = (i / bushCount) * Math.PI * 2 + seed * 1.1 + 0.35;
-      const rr = 0.74;
-      const bx = cx + Math.cos(a) * rx * rr;
-      const bz = cz + Math.sin(a) * rz * rr;
-      const cluster = new THREE.Group();
-      for (let k = 0; k < 3; k++) {
-        const puff = new THREE.Mesh(
-          new THREE.IcosahedronGeometry(0.26 + hash1(seed + i * 5 + k) * 0.14, 1),
-          bushMat,
-        );
-        puff.scale.set(1.2, 0.72, 1.1);
-        puff.position.set((k - 1) * 0.22, 0.14, (hash1(i + k * 7) - 0.5) * 0.24);
-        puff.castShadow = true;
-        puff.receiveShadow = true;
-        cluster.add(puff);
-      }
-      cluster.position.set(bx, plateauY - 0.08, bz);
-      g.add(cluster);
-    }
-  }
-
-  return g;
-}
-
-/**
- * Realistic curved Caribbean coconut palm with ringed trunk, 8 arched multi-segment fronds
- * that sway in the breeze, and coconut cluster.
- */
-function buildRealisticPalmTree(
-  x: number,
-  y: number,
-  z: number,
-  scale: number,
-  tex: RealisticTextureBank,
-  swayList: THREE.Object3D[],
-): THREE.Group {
-  const g = new THREE.Group();
-  const trunkMat = makeStandardMat(tex.wood, { color: 0x8f7458, roughness: 0.9, normalScale: 1.2 });
-  const frondMat = makeStandardMat(tex.grass, {
-    color: 0x4d7835,
-    roughness: 0.68,
-    normalScale: 0.7,
-    side: THREE.DoubleSide,
-  });
-  const cocoMat = new THREE.MeshStandardMaterial({ color: 0x5c3e24, roughness: 0.78 });
-
-  // 7-segment tapered curved palm trunk with growth rings
-  let curX = 0;
-  let curY = 0;
-  let curZ = 0;
-  const leanAngle = hash1(x * 3.1 + z * 1.7) * Math.PI * 2;
-  const leanCos = Math.cos(leanAngle);
-  const leanSin = Math.sin(leanAngle);
-
-  for (let i = 0; i < 7; i++) {
-    const rTop = 0.17 - i * 0.015;
-    const rBot = 0.21 - i * 0.016;
-    const segH = 0.56;
-    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH, 9), trunkMat);
-    const bend = i * 0.055;
-    seg.position.set(curX, curY + segH * 0.48, curZ);
-    seg.rotation.z = -leanCos * bend;
-    seg.rotation.x = leanSin * bend;
-    seg.castShadow = true;
-    seg.receiveShadow = true;
-    g.add(seg);
-
-    curY += segH * 0.92;
-    curX += leanCos * bend * 0.38;
-    curZ += leanSin * bend * 0.38;
-  }
-
-  // Crown group (animated with tropical sea breeze)
-  const crown = new THREE.Group();
-  crown.position.set(curX, curY, curZ);
-  g.add(crown);
-  swayList.push(crown);
-
-  // Build arched feathered palm frond geometry (curved plane tapered at tip)
-  const frondGeo = new THREE.PlaneGeometry(0.68, 2.35, 3, 7);
-  frondGeo.translate(0, 1.175, 0);
-  const fp = frondGeo.attributes.position;
-  for (let i = 0; i < fp.count; i++) {
-    const px = fp.getX(i);
-    const py = fp.getY(i);
-    const t = py / 2.35; // 0 at stem -> 1 at tip
-    const widthProfile = Math.sin(Math.pow(t, 0.72) * Math.PI);
-    const archZ = Math.pow(t, 1.7) * 1.05;
-    const vFold = Math.abs(px) * 0.28;
-    fp.setXYZ(i, px * widthProfile, py * 0.88 - archZ * 0.35, archZ - vFold);
-  }
-  frondGeo.computeVertexNormals();
-
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2 + hash1(x + i) * 0.35;
-    const frond = new THREE.Mesh(frondGeo, frondMat);
-    frond.rotation.order = 'YXZ';
-    frond.rotation.y = ang;
-    frond.rotation.x = 0.52 + (i % 2) * 0.28;
-    frond.castShadow = true;
-    crown.add(frond);
-  }
-
-  // Cluster of 3 coconuts tucked under crown
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const coco = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), cocoMat);
-    coco.scale.set(0.9, 1.12, 0.9);
-    coco.position.set(Math.cos(a) * 0.16, -0.1, Math.sin(a) * 0.16);
-    coco.castShadow = true;
-    crown.add(coco);
-  }
-
-  g.position.set(x, y, z);
-  g.scale.setScalar(scale);
-  return g;
-}
 
 /**
  * Realistic Caribbean timber-and-stone pirate tavern/fortress with terracotta pitched roof,
@@ -443,116 +167,30 @@ function buildWeaponCache(
   return g;
 }
 
-/**
- * Decorative weathered pirate shipwreck hull & leaning broken mast off the eastern reef for horizon realism.
- */
-function buildPodiumScene(tex: RealisticTextureBank, swayList: THREE.Object3D[]): THREE.Group {
-  const g = new THREE.Group();
-
-  // Sculpted sand & stone victory island at z = 60
-  g.add(buildSculptedIsland(0, 0, 7.8, 7.6, 0.1, true, 99, tex));
-
-  const stoneMat = makeStandardMat(tex.stoneWall, { color: 0xc9bca5, roughness: 0.86, normalScale: 1.2 });
-  const floor = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.8, 0.45, 32), stoneMat);
-  floor.position.y = -0.18;
-  floor.receiveShadow = true;
-  g.add(floor);
-
-  const goldMat = makeStandardMat(tex.goldBronze, { color: 0xf4c75c, roughness: 0.32, metalness: 0.85 });
-  const silverMat = makeStandardMat(tex.castIron, { color: 0xbac4cf, roughness: 0.34, metalness: 0.82 });
-  const bronzeMat = makeStandardMat(tex.goldBronze, { color: 0xb87644, roughness: 0.42, metalness: 0.78 });
-
-  const specs = [
-    { x: 0, h: 1.5, w: 1.75, trim: goldMat },
-    { x: -2.05, h: 1.0, w: 1.6, trim: silverMat },
-    { x: 2.05, h: 0.65, w: 1.6, trim: bronzeMat },
-  ];
-  for (const s of specs) {
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(s.w, s.h, 1.55), stoneMat);
-    stand.position.set(s.x, s.h / 2, 0);
-    stand.castShadow = true;
-    stand.receiveShadow = true;
-
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(s.w + 0.14, 0.14, 1.68), s.trim);
-    cap.position.set(s.x, s.h - 0.05, 0);
-    cap.castShadow = true;
-    cap.receiveShadow = true;
-    g.add(stand, cap);
-  }
-
-  // 4th place forged iron pirate cage
-  const cage = new THREE.Group();
-  cage.position.set(4.1, 0, 0.6);
-  const barMat = makeStandardMat(tex.castIron, { color: 0x3b4048, roughness: 0.42, metalness: 0.86 });
-  const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.02, 0.14, 18), barMat);
-  basePlate.position.y = 0.07;
-  const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.14, 18), barMat);
-  topPlate.position.y = 2.15;
-  cage.add(basePlate, topPlate);
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2;
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.1, 8), barMat);
-    bar.position.set(Math.cos(ang) * 0.86, 1.1, Math.sin(ang) * 0.86);
-    bar.castShadow = true;
-    cage.add(bar);
-  }
-  g.add(cage);
-
-  // Two burning iron torch braziers flanking the podium (layered translucent flames + glowing embers)
-  const emberMat = new THREE.MeshStandardMaterial({
-    color: 0xff5a12,
-    emissive: 0xff3c00,
-    emissiveIntensity: 2.0,
-    roughness: 0.6,
-  });
-  const outerFlameMat = new THREE.MeshBasicMaterial({
-    color: 0xff6e1a,
-    transparent: true,
-    opacity: 0.82,
-  });
-  const innerFlameMat = new THREE.MeshBasicMaterial({
-    color: 0xffe27a,
-    transparent: true,
-    opacity: 0.92,
-  });
-  for (const bx of [-3.6, 3.6]) {
-    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 1.3, 12), barMat);
-    stand.position.set(bx, 0.65, -1.6);
-    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.2, 0.32, 14), barMat);
-    bowl.position.set(bx, 1.38, -1.6);
-    const embers = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 6), emberMat);
-    embers.scale.set(1, 0.4, 1);
-    embers.position.set(bx, 1.5, -1.6);
-    const outerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.68, 9), outerFlameMat);
-    outerFlame.position.set(bx, 1.82, -1.6);
-    const innerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.46, 8), innerFlameMat);
-    innerFlame.position.set(bx, 1.72, -1.6);
-    const fireLight = new THREE.PointLight(0xff8a30, 3.2, 9.5, 1.6);
-    fireLight.position.set(bx, 2.0, -1.6);
-    g.add(stand, bowl, embers, outerFlame, innerFlame, fireLight);
-  }
-
-  g.add(buildRealisticPalmTree(-4.8, 0, -2.9, 0.95, tex, swayList));
-  g.add(buildRealisticPalmTree(4.9, 0, -3.1, 0.9, tex, swayList));
-
-  g.position.set(0, 0, 60);
-  g.visible = false;
-  return g;
-}
 
 export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { signal: AbortSignal; onProgress: (loaded: number, total: number) => void }): BoardVisualHandles {
   const tex = getRealisticTextureBank();
   const boardGroup = new THREE.Group();
   const stage = new THREE.Group();
   boardGroup.add(stage);
+  const sign = document.createElement('canvas');
+  sign.width = 512;
+  sign.height = 128;
+  const ink = sign.getContext('2d')!;
+  const signTexture = new THREE.CanvasTexture(sign);
+  signTexture.colorSpace = THREE.SRGBColorSpace;
+  const mine = new THREE.Sprite(new THREE.SpriteMaterial({ map: signTexture, toneMapped: false }));
+  mine.position.set(-50, 11, 0);
+  boardGroup.add(mine);
+  let displayedKeys = -1;
   scene.add(boardGroup);
-  const swayPalms: THREE.Object3D[] = [];
   const slotHandles: ReturnType<typeof attachOptionalGlbSlot>[] = [];
   const chestGroup = buildTreasureChest(tex, slotHandles);
   const weaponCacheGroup = buildWeaponCache(tex, slotHandles);
   const fxGroup = new THREE.Group();
   boardGroup.add(chestGroup, weaponCacheGroup, fxGroup);
-  const podiumGroup = buildPodiumScene(tex, swayPalms);
+  const podium = buildAstralPodium();
+  const podiumGroup = podium.group;
   scene.add(podiumGroup);
 
   const placements = graph.nodes.flatMap((node) => node.edges
@@ -611,13 +249,29 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
     weaponCacheGroup,
     podiumGroup,
     fxGroup,
-    updateVisuals(time, overview) {
+    updateVisuals(time, overview, mineKeys) {
+      mine.scale.setScalar(overview ? 20 : 9);
+      mine.scale.y /= 4;
+      if (displayedKeys !== mineKeys) {
+        displayedKeys = mineKeys;
+        ink.clearRect(0, 0, sign.width, sign.height);
+        ink.fillStyle = '#372847';
+        ink.strokeStyle = '#ffd97a';
+        ink.lineWidth = 8;
+        ink.beginPath();
+        ink.roundRect(5, 5, 502, 118, 26);
+        ink.fill();
+        ink.stroke();
+        ink.textAlign = 'center';
+        ink.textBaseline = 'middle';
+        ink.font = 'bold 68px "Microsoft YaHei", sans-serif';
+        ink.fillStyle = '#ffe192';
+        ink.fillText(`矿山岛  ×${mineKeys}`, 256, 66, 460);
+        signTexture.needsUpdate = true;
+      }
       if (startFlags) startFlags.visible = overview;
 
-      for (const [index, crown] of swayPalms.entries()) {
-        crown.rotation.z = Math.sin(time * 1.45 + index * 1.1) * 0.065;
-        crown.rotation.x = Math.cos(time * 1.15 + index * 0.8) * 0.045;
-      }
+      podium.update(time);
 
       const goblet = chestGroup.getObjectByName('floatingGoblet');
       if (goblet) {
@@ -666,6 +320,8 @@ export function buildBoardScene(scene: THREE.Scene, graph: BoardGraph, load?: { 
     dispose() {
       disposed = true;
       disposeMapAsset(stage);
+      podium.dispose();
+      disposeMapAsset(podiumGroup);
       claimGeometry.dispose();
       for (const ring of claimedTiles.values()) ring.material.dispose();
       guide.dispose();

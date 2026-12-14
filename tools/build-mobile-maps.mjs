@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { MeshoptEncoder } from 'meshoptimizer/encoder';
+import { ITEM_RULES } from '../src/domain/board-items.mjs';
 await MeshoptEncoder.ready;
 for (const name of ['astral']) {
   const source = await readFile(new URL(`../public/assets/maps/${name}.glb`, import.meta.url));
@@ -8,19 +9,28 @@ for (const name of ['astral']) {
   // Match the GLB transforms before publishing a compact graph shared by client and server.
   const board = JSON.parse(await readFile(new URL('../src/domain/maps/board.json', import.meta.url)));
   const ids = new Map(board.map(n => [n.guid, n.nodeIndex]));
-  const kinds = { start: 1, fork: 0, plus: 2, gem: 4, minus: 6, star: 9, gate: 11 };
+  const kinds = { start: 1, fork: 0, plus: 2, gem: 4, minus: 6, item: 7, star: 9, gate: 11, warp: 12, spring: 13,
+    fortune:14,home:15,exit:16,entry:17,prize:18,ice:19 };
   const nodes = board.map((n, index) => {
     const tile = doc.nodes.find(obj => obj.extras?.spaceId === index);
     if (n.nodeIndex !== index || tile?.extras.guid !== n.transformGuid || tile.name !== n.name ||
-        !Object.hasOwn(kinds, n.marker) || !n.next.length || !n.next.every(id => ids.has(id)) ||
+        kinds[n.marker] !== n.type || (!n.next.length && n.marker!=='exit') || !n.next.every(id => ids.has(id)) ||
         !n.position.every((v,i) => Math.abs(tile.translation[i] - v) < 1e-5)) throw new Error(`Invalid space ${index}`);
-    return { name: n.name, kind: kinds[n.marker], position: n.position, edges: n.next.map(id => [ids.get(id), 0]) };
+    if (tile.extras.marker !== n.marker || tile.extras.itemId !== n.itemId ||
+        (n.marker === 'item' && !Object.hasOwn(ITEM_RULES, n.itemId))) throw new Error(`Invalid badge ${index}`);
+    const {name,zone,slot,amount,lane,prize,itemId,position}=n;
+    return {name,kind:n.type,zone,slot,amount,lane,prize,itemId,position,edges:n.next.map(id=>[ids.get(id),0])};
   });
-  if (ids.size !== board.length || nodes.filter(n => n.kind === 1).length !== 1) throw new Error('Invalid board');
-  for (const origin of nodes) {
+  if (ids.size !== board.length || nodes.filter(n=>n.kind===1).map(n=>n.slot).sort().join()!=='0,1,2,3,4,5,6,7') throw new Error('Invalid board');
+  const regular=nodes.filter(n=>!['Fate','Dock','Home'].includes(n.zone));
+  for (const origin of [...regular,...nodes.filter(n=>n.zone==='Dock')]) {
     const seen = new Set([origin]);
     for (const node of seen) for (const [to] of node.edges) seen.add(nodes[to]);
-    if (seen.size !== nodes.length) throw new Error(`Unreachable space from ${origin.name}`);
+    if (!regular.every(n=>seen.has(n))) throw new Error(`Unreachable space from ${origin.name}`);
+  }
+  for(let lane=0;lane<5;lane++){
+    const row=nodes.filter(n=>n.lane===lane);
+    if(row.map(n=>n.kind).join()!=='17,18,16'||nodes[row[0].edges[0][0]]!==row[1]||nodes[row[1].edges[0][0]]!==row[2])throw new Error('Invalid fate lane');
   }
   await writeFile(new URL('../src/domain/maps/astral.json', import.meta.url), JSON.stringify({nodes}) + '\n');
   const bin = source.subarray(28 + jsonLength);

@@ -3,8 +3,9 @@ import type { BoardMapData, BoardTrialDependencies } from './network-board.mjs';
 export const ITEM_RULES: Record<string, { target: boolean; damage?: number; heal?: number; roll: boolean }>;
 export const NORMAL_ITEMS: string[];
 export const SUPER_ITEMS: string[];
-export interface ItemResult { item: string; playerId: string; targetId: string | null; canRoll: boolean; route: number[]; events: ReturnType<typeof hurtPlayer>[] }
+export interface ItemResult { item: string; playerId: string; targetId: string | null; canRoll: boolean; route: number[]; events: ReturnType<typeof hurtPlayer>[]; from: number; to: number; gained: number }
 export function normalizeSlots(state: TurnState): void;
+export function collectNearby(state: TurnState, mapData: BoardMapData, arrivingId?: string): void;
 export function cacheNode(nodes: BoardMapData['nodes'], chest: number, random: () => number): number;
 export function grantItem(player: { items: string[] }, superItem: boolean, random: () => number): string;
 export function collectAt(state: TurnState, id: string, nodeId: number, random: () => number): string | undefined;

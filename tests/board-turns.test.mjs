@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CANNON_KEY_COST } from '../src/domain/board-rules.mjs';
+import { roundExtensions } from '../src/domain/board-items.mjs';
 import { createBoardTurns, applyTurnsCommand, advanceTurns, resumeTurns, continueLocalTurns } from '../src/domain/board-turns.mjs';
 const players = [{sessionId:'a',slot:0},{sessionId:'b',slot:1}];
 const fixture = {nodes:[{kind:1,edges:[[1,0]]},{kind:4,edges:[[2,0]]},{kind:9,edges:[[3,0]]},{kind:6,edges:[[0,0]]}]};
@@ -25,7 +26,7 @@ test('相同种子与命令：本地屏障消费与服务端基础状态序列�
     let time = 0;
     const make = local => {
       const deps = { mapData, now: () => time, random: rng(), minDice: 2, maxDice: 8 };
-      const state = createBoardTurns({ map: asset, players, generation: 1, local, ...deps });
+      const state = createBoardTurns({ map: asset, players, generation: 1, local, c2:true, ...deps });
       return { state, deps };
     };
     const server = make(false), local = make(true);
@@ -40,9 +41,9 @@ test('相同种子与命令：本地屏障消费与服务端基础状态序列�
           assert.equal(applyTurnsCommand(s, s.turnSessionId, type, { windowId: s.window.id, ...data }, run.deps).ok, true);
         } else advanceTurns(s, run.deps);
         if (s.phase === 'arrival_pending') continueLocalTurns(s, time);
-        // 本对照禁用单机专属扩展，与C1受限策略相同；不将联机扩展成C2/C3。
+        // Both runs enable full landing rules; the local host still releases its barriers.
         if (s.phase === 'extension_pending') { continueLocalTurns(s, time); s.nextStepAt = time + 600; }
-        if (s.phase === 'round_pending') { s.phase = 'await_roll'; resumeTurns(s, s.turnSessionId, time); if (!s.window) s.window = { id: `1:${++s.windowSerial}`, deadline: time + s.operationMs, choices: [], keyCosts: {} }; }
+        if (s.phase === 'round_pending') { roundExtensions(s,run.deps); s.phase = 'await_roll'; resumeTurns(s, s.turnSessionId, time); if (!s.window) s.window = { id: `1:${++s.windowSerial}`, deadline: time + s.operationMs, choices: [], keyCosts: {} }; }
         if (s.events) s.events.length = 0;
       }
       assert.deepEqual(view(local.state), view(server.state), `${asset} 步骤 ${i}`);

@@ -95,6 +95,18 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
 ];
 
 export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
+  key_magnet: {
+    id: 'key_magnet', name: '磁力夹', shortDesc: '吸走对手最多 8 把钥匙，可被仙人掌抵挡',
+    icon: '磁', accentColor: '#ef3247', isSuper: false, targeting: 'select_enemy', allowsRollAfterUse: true, minigameMinRank: 2,
+  },
+  star_pouch: {
+    id: 'star_pouch', name: '星星钱袋', shortDesc: '打开钱袋，获得 12 把钥匙',
+    icon: '星', accentColor: '#ffb329', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: 3,
+  },
+  spring_boots: {
+    id: 'spring_boots', name: '弹簧靴', shortDesc: '本次掷骰额外前进 3 步',
+    icon: '靴', accentColor: '#43baff', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: 2,
+  },
   boxing_glove: {
     id: 'boxing_glove',
     name: '拳击手套',

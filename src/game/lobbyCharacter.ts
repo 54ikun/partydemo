@@ -8,7 +8,7 @@ export interface CharacterRig {
   root: THREE.Group;
   setCactusVisible(visible: boolean): void;
   setNukeState(active: boolean): void;
-  setHighlight(active: boolean): void;
+  setHighlight(active: boolean, targeted?: boolean): void;
   setCharacterColor(color: number, tintEnabled: boolean): void;
   readonly diceJumpExitTime: number;
     /** walk/run share the jog when available; walkRate is visible speed / 2.55. */
@@ -64,8 +64,9 @@ export function createLobbyCharacter(color: number, look: PartyLook): CharacterR
     new THREE.MeshStandardMaterial({ color: 0x3b9a65, wireframe: true }), 0, .82, 0);
   const nukeAura = mesh(root, new THREE.TorusGeometry(.56, .024, 4, 12),
     new THREE.MeshBasicMaterial({ color: 0x81ff72 }), 0, .14, 0);
-  const selectionRing = mesh(root, new THREE.RingGeometry(.43, .57, 24),
-    new THREE.MeshBasicMaterial({ color: 0xffcf62, side: THREE.DoubleSide }), 0, .025, 0);
+  const selectionRing = mesh(root, new THREE.RingGeometry(.56, .70, 48),
+    new THREE.MeshBasicMaterial({ color: 0xffcf62, side: THREE.DoubleSide, toneMapped:false }), 0, .08, 0);
+  selectionRing.castShadow = false;
   cactusShell.visible = nukeAura.visible = selectionRing.visible = false;
   nukeAura.rotation.x = selectionRing.rotation.x = -Math.PI / 2;
 
@@ -87,7 +88,11 @@ export function createLobbyCharacter(color: number, look: PartyLook): CharacterR
     root,
     setCactusVisible(visible) { cactusShell.visible = visible; },
     setNukeState(active) { nukeAura.visible = active; },
-    setHighlight(active) { selectionRing.visible = active; },
+    setHighlight(active, targeted = false) {
+      selectionRing.visible = active;
+      selectionRing.scale.setScalar(targeted ? 1.32 : 1);
+      (selectionRing.material as THREE.MeshBasicMaterial).color.setHex(targeted ? 0x30ffef : 0xffcf62);
+    },
     setCharacterColor(nextColor, tintEnabled) {
       glb.setTintColor(tintEnabled ? nextColor : null);
     },

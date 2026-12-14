@@ -1,4 +1,4 @@
-export interface PartyRules { mode:'board'|'mini'; maxPlayers:number; map:'astral'; rounds:number; trophies:number; turnSeconds:number; minigames:number }
+export interface PartyRules { mode:'board'|'mini'; maxPlayers:number; map:'astral'; rounds:number; trophies:number; turnSeconds:number; minigames:number; fastWalk?:boolean }
 export type CapeId = 'none' | 'crimson' | 'starlight';
 export const CAPE_IDS: readonly CapeId[];
 export type OriginalCharacterId = 'caramel';

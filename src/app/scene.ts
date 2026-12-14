@@ -19,7 +19,7 @@ export function createGameScene(canvas: HTMLCanvasElement, touch: boolean) {
   const islandFog = new THREE.Fog(0xbce3fc, 32, 95);
   scene.background = defaultBackground;
   scene.fog = defaultFog;
-  const camera = new THREE.PerspectiveCamera(46, 1, 0.2, 260);
+  const camera = new THREE.PerspectiveCamera(46, 1, 0.2, 900);
   camera.position.set(0, 15, 20);
   const menuScene = new THREE.Scene();
   menuScene.background = new THREE.Color(0x101c24);
@@ -75,7 +75,7 @@ export function createGameScene(canvas: HTMLCanvasElement, touch: boolean) {
     if (islands) sun.position.set(-24, 48, 20);
     else sun.position.copy(environment.sunDirection).multiplyScalar(38);
     bounce.intensity = islands ? .4 : .72;
-    const extent = islands ? 37 : 24;
+    const extent = islands ? 85 : 24;
     Object.assign(sun.shadow.camera, { near: 4, far: 105, left: -extent, right: extent, top: extent, bottom: -extent });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.radius = 1;
@@ -92,8 +92,8 @@ export function createGameScene(canvas: HTMLCanvasElement, touch: boolean) {
       if (islands !== islandLighting) applyLighting(islands);
       if (showWorld && environment) {
         if (islands) {
-          islandFog.near = overview ? 180 : 32;
-          islandFog.far = overview ? 250 : 95;
+          islandFog.near = overview ? 780 : 38;
+          islandFog.far = overview ? 890 : 125;
         } else {
           environment.update(elapsedTime, bloodTide);
           defaultFog.color.lerp(bloodTide ? bloodFog : normalFog, 0.05);

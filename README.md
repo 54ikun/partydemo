@@ -54,8 +54,18 @@ npm run dev:lan
 - `public/assets/models/Character.glb`：焦糖，21 根骨骼。`configs/colors.json` 的每套配色对应六种材质，顺序决定大厅的颜色编号。检视台可预览八段动作并应用配色。
 - `public/assets/animations/`：Idle、Run、Jumping、FallDown、Aiming、MutantPunch、Victory、Defeated。`src/game/characterMotions.ts` 负责绑定、去掉水平根位移，以及从 Jumping 分离掷骰、起跳、下落和落地姿态。竞技场内的跳跃高度仍由固定步长模拟控制。
 - `public/assets/maps/astral.glb` 是资源包中的 `maps/scene.glb`，`src/domain/maps/board.json` 保存配套路网。更换这对文件后运行 `npm run assets:mobile`，核对 GLB 空间编号、GUID、位置与有向连通性，生成 `astral.mobile.glb` 和客户端与独立服务端共用的 `src/domain/maps/astral.json`。大厅封面为 `public/assets/maps/astral.webp`。
-- 四季星岛共 178 格，以 `next` 的 GUID 顺序决定路线，按 `marker` 映射格子：宝石得钥匙、加号回血、减号受伤、星格占领、星门复活。分岔格按现有路口规则不扣步。补给和宝箱仍由游戏布置。
-- 单机检查点使用 `party-checkpoint-astral-v1`。旧地图坐标不通用，因此不读取或覆盖旧存档。更新联机版本时需同时重启独立服务端并刷新所有客户端。
+- 四季星岛共 154 个位置，按房间座号出生及复活。樱花庭主治疗、秋枫磨坊发 1 至 5 把钥匙、珊瑚灯塔发道具、冰晶城有特殊传送。每次停在钥匙格，矿山奖池增加 3，暴富格领取并清空。
+- 普通星门可传至主图或特殊岛，冰晶城特殊星门只传特殊岛。家园岛掷出 7 或 8 离开。命运岛五条路线自动结算圣杯、30 钥匙、圣杯、3 件道具或死亡；存活者从出口再次传送。
+- 单机检查点使用 `party-checkpoint-astral-v2`。旧地图坐标不通用，因此不读取或覆盖旧存档。更新联机版本时需同时重启独立服务端并刷新所有客户端。
+
+### 特殊格与道具
+
+地图先在外部 `outputs/AstralIsles` 编辑，保留原始 `before-special-tiles` 备份。相邻的 `AstralItems` 有模型、贴图和 `layout.json`。`tools/export-astral.mjs` 是从未加格面的原件出发的一次性导出器，`tools/astral-blend.py` 在 Blender 内把格面贴图打包到原场景。不要对已贴图的地图重复叠加。同步 `scene.glb`、`board.json` 和道具文件之后要运行 `npm run assets:mobile`，并同时更新客户端和独立服务端。
+
+- 金边格（`item`，20 格）：停下时获得 `itemId` 指定道具。所有 11 种道具在 `public/assets/items` 各有一张透明 PNG 和一个含 `Use_<id>` 动画的 GLB。地图 GLB 单独内嵌 13 张格面贴图。
+- 青色旋涡（`warp`，8 格）：仅停下时传送至随机普通格或星格，不触发目的地，不覆盖宝箱与补给。绿边水晶（`spring`，5 格）：生命 +6，钥匙 +5。
+- 磁力夹吸取最多 8 把钥匙，仙人掌可防御。星星钱袋给自己 12 把钥匙。弹簧靴在本次掷骰后额外移动 3 步，不改变原始骰点。
+- `node tools/smoke-items.mjs` 通过存档定位和真实 UI 验证道具使用、传送、领取及桌面/触屏渲染；需要先启动开发服务，支持 `GAME_URL`。
 
 ## 开发命令
 

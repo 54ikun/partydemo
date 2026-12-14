@@ -4,8 +4,8 @@ import { getMapNodeCount } from './boardMaps';
 import type { PlayerState, ReaperClaim, DroppedKeyState } from './types';
 export interface PartySeat { slot:number; name:string; bot:boolean; ready:boolean; online:boolean; self:boolean; difficulty:number; look:PartyLook }
 export interface LobbyMatch { rules:PartyRules; seats:PartySeat[] }
-export interface MatchCheckpoint { match:LobbyMatch; round:number; players:PlayerState[]; order:number[]; chest:number; cache:number; games:number; completedTurns:number; bloodTideTurns:number; wormTurns:number; reaperClaims?: Array<[number, ReaperClaim]>; droppedKeys?: DroppedKeyState[]; cacheRespawn?: number; }
-const SAVE_KEY = 'party-checkpoint-astral-v1';
+export interface MatchCheckpoint { match:LobbyMatch; round:number; players:PlayerState[]; order:number[]; chest:number; cache:number; games:number; completedTurns:number; bloodTideTurns:number; wormTurns:number; reaperClaims?: Array<[number, ReaperClaim]>; droppedKeys?: DroppedKeyState[]; cacheRespawn?: number; mineKeys?: number; }
+const SAVE_KEY = 'party-checkpoint-astral-v2';
 export function saveCheckpoint(snapshot:MatchCheckpoint): void {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot)); } catch { /* storage is unavailable */ }
 }
@@ -26,6 +26,7 @@ export function readCheckpoint():MatchCheckpoint|null {
     if (saved.reaperClaims !== undefined && (!Array.isArray(saved.reaperClaims) || !saved.reaperClaims.every(entry => Array.isArray(entry) && entry.length === 2 && validIndex(entry[0], nodeCount) && entry[1] && validIndex(entry[1].ownerId, seats.length) && ['hp', 'keys'].includes(entry[1].mode)))) return null;
     if (saved.droppedKeys !== undefined && (!Array.isArray(saved.droppedKeys) || !saved.droppedKeys.every(d => d && validIndex(d.ownerId, seats.length) && validIndex(d.nodeId, nodeCount) && Number.isInteger(d.amount) && d.amount > 0))) return null;
     if (saved.cacheRespawn !== undefined && (!Number.isInteger(saved.cacheRespawn) || saved.cacheRespawn < 0 || saved.cacheRespawn > 50)) return null;
+    if (saved.mineKeys !== undefined && (!Number.isSafeInteger(saved.mineKeys) || saved.mineKeys < 0)) return null;
     if (!validIndex(saved.bloodTideTurns, LANDING_RULES.bloodTideRounds + 1) || !validIndex(saved.wormTurns, LANDING_RULES.wormRounds + 1)) {
       return null;
     }

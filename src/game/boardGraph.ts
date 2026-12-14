@@ -1,4 +1,4 @@
-import { createBoardMap, type BoardMapId } from './boardMaps';
+import { createBoardMap, sourceMaps, type BoardMapId } from './boardMaps';
 import type { BoardNode } from './types';
 import { pickChest, pickRespawn } from '../domain/board-rules.mjs';
 
@@ -20,6 +20,11 @@ export class BoardGraph {
     const node = this.byId.get(id);
     if (!node) throw new Error(`Unknown board node ${id}`);
     return node;
+  }
+
+  public startForSlot(slot: number): number {
+    const id = sourceMaps[this.map].nodes.findIndex(n => n.kind === 1 && 'slot' in n && n.slot === slot);
+    return id < 0 ? this.startNode.id : id;
   }
 
   /**
@@ -63,18 +68,11 @@ export class BoardGraph {
 
   /** Choose graveyard node furthest from the current treasure chest. */
   public pickRespawnNode(chestNodeId: number): number {
-    return pickRespawn(this.ruleNodes(), chestNodeId);
+    return pickRespawn(sourceMaps[this.map].nodes, chestNodeId);
   }
 
   public pickChestNode(playerNodes: number[], previousId = -1): number {
-    return pickChest(this.ruleNodes(), [...new Set(playerNodes)], previousId);
-  }
-
-  private ruleNodes() {
-    return this.nodes.map(node => ({
-      kind: node.type === 'path' ? 0 : node.type === 'graveyard' ? 11 : node.type === 'start' ? 1 : 4,
-      edges: node.edges.map(edge => [edge.to, edge.moveType === 'cannon' ? 2 : 0]),
-    }));
+    return pickChest(sourceMaps[this.map].nodes, [...new Set(playerNodes)], previousId);
   }
 
   public pickRandomWeaponCacheNode(excludeIds: number[]): number {

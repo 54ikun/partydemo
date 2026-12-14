@@ -5,3 +5,4 @@ test-results/
 *.log
 .env
 .env.local
+.workbuddy/

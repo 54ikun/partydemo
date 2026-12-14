@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 
 const artifacts = fileURLToPath(new URL('../test-results/', import.meta.url));
 const root = process.env.GAME_URL || 'http://127.0.0.1:5174';
-const key = 'party-checkpoint-astral-v1';
+const key = 'party-checkpoint-astral-v2';
 const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
 const errors = [];
 await mkdir(artifacts, { recursive: true });
@@ -54,12 +54,12 @@ function closestPair(poses) {
 }
 
 try {
-  for (const [map, asset, nodeCount] of [['astral', 'astral', 178]]) {
+  for (const [map, asset, nodeCount] of [['astral', 'astral', 154]]) {
     const mapData = JSON.parse(await readFile(new URL('../src/domain/maps/' + asset + '.json', import.meta.url), 'utf8'));
     assert.equal(mapData.nodes.length, nodeCount);
-    assert.equal(mapData.nodes.filter((node) => node.kind === 11).length, 2);
+    assert.equal(mapData.nodes.filter((node) => node.kind === 1).length, 8);
     for (const node of mapData.nodes) {
-      assert.ok(node.edges.length);
+      assert.ok(node.edges.length || node.kind === 16);
       assert.ok(node.edges.every(([to]) => Number.isInteger(to) && to >= 0 && to < nodeCount));
     }
     const page = await browser.newPage({ viewport: { width: 1536, height: 864 } });
@@ -90,7 +90,8 @@ try {
     assert.ok(closestPair((await gameState(page)).boardPoses) >= 1.1);
     await page.screenshot({ path: artifacts + '/astral-eight.png' });
     await page.locator('#btn-overview').click();
-    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().camera.position[1] > 67);
+    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().camera.position[1] > 154);
+    await page.waitForTimeout(2200);
     await page.screenshot({ path: artifacts + '/' + asset + '-overview.png' });
     {
       const camera = () => window.__GAME_PROBE__.snapshot().camera.position;
@@ -101,7 +102,7 @@ try {
       await page.mouse.up();
       await page.waitForFunction((x) => Math.abs(window.__GAME_PROBE__.snapshot().camera.position[0] - x) > 8, before[0]);
       await page.mouse.wheel(0, -260);
-      await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().camera.position[1] < 48);
+      await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().camera.position[1] < 135);
       const dragDest = await page.evaluate(camera);
       await page.keyboard.down('ArrowDown');
       await page.waitForFunction((z) => window.__GAME_PROBE__.snapshot().camera.position[2] > z + 4, dragDest[2]);
@@ -110,6 +111,14 @@ try {
     }
     await page.locator('#btn-overview').click();
 
+    const grouped = structuredClone(baseline);
+    grouped.players.forEach((p,i)=>{p.nodeId=28; p.isSideSlot=i!==0});
+    await restore(page,grouped,28,mapData);
+    const poses=(await gameState(page)).boardPoses;
+    const [x,,z]=mapData.nodes[28].position;
+    assert.ok(closestPair(poses) >= 1.84);
+    assert.equal(poses.filter(({position:[a,,b]})=>Math.hypot(a-x,b-z)>1.85 && Math.hypot(a-x,b-z)<2.5).length,7);
+    await page.screenshot({path: artifacts+'/astral-grouped.png'});
     const fork = mapData.nodes.findIndex(n => n.edges.length === 2);
     const startNode = mapData.nodes[fork];
     const [firstBranch] = startNode.edges[0];
@@ -141,7 +150,7 @@ try {
     const [endX, , endZ] = frames.at(-1).poses[0].position;
     const elapsed = (frames.at(-1).time - frames[0].time) / 1000;
     const averageSpeed = Math.hypot(endX - startX, endZ - startZ) / elapsed;
-    assert.ok(elapsed >= 0.4 && averageSpeed <= 2.9, JSON.stringify({ elapsed, averageSpeed }));
+    assert.ok(elapsed >= 0.4 && averageSpeed <= 6.5, JSON.stringify({ elapsed, averageSpeed }));
     assert.ok(frames.every(({ poses }) => closestPair(poses) >= 1.1));
     assert.ok(frames.every(({ poses }) => poses[0].locomotion === 'walk'));
     assert.equal(await page.locator('.pp-route-marker').count(), 0);
@@ -167,7 +176,29 @@ try {
     await page.getByRole('button', { name: /立即开箱/ }).click();
     await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.players[0].goblets === 1);
     assert.equal((await gameState(page)).players[0].keys, 20);
-    console.log(asset + ' passed（含fixture死神与宝箱UI）');
+    await restore(page,baseline,101,mapData);
+    await rollTwo(page);
+    const at = node => page.waitForFunction(node=>window.__GAME_PROBE__.snapshot().game.players[0].nodeId===node,node);
+    await at(137);
+    await page.screenshot({path:artifacts+'/astral-home.png'});
+    await restore(page,baseline,137,mapData);
+    await page.evaluate(()=>{Math.random=()=>.8});
+    await page.locator('#btn-roll-dice').click();
+    await at(138);
+    await page.waitForFunction(()=>window.__GAME_PROBE__.snapshot().game.players[0].nodeId<124);
+    await restore(page,baseline,100,mapData);
+    await page.evaluate(()=>{Math.random=()=>.2});
+    await page.locator('#btn-roll-dice').click();
+    await at(139);
+    await page.waitForFunction(()=>window.__GAME_PROBE__.snapshot().game.players[0].goblets===1);
+    await page.screenshot({path:artifacts+'/astral-fate.png'});
+    await at(141);
+    await page.waitForFunction(()=>window.__GAME_PROBE__.snapshot().game.players[0].nodeId<124);
+    await restore(page,{...baseline,mineKeys:27},11,mapData);
+    await rollTwo(page);
+    await page.waitForFunction(()=>window.__GAME_PROBE__.snapshot().game.players[0].keys===62);
+    assert.equal((await gameState(page)).mineKeys,0);
+    console.log(asset + ' passed（含死神、宝箱、家园岛、命运岛与暴富格）');
     await page.close();
   }
   assert.deepEqual(errors, []);

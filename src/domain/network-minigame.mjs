@@ -69,7 +69,7 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
         }
         if (current.simulation.ended) {
           current.phase = 'result'; current.deadline = time + resultMs;
-          const thresholds = { boxing_glove: 2, health_kit: 3, wrecking_ball: 3, rocket_skewer: 1, swap_portal: 1, cactus_disguise: 2 };
+          const thresholds = { boxing_glove: 2, health_kit: 3, wrecking_ball: 3, rocket_skewer: 1, swap_portal: 1, cactus_disguise: 2, key_magnet: 2, star_pouch: 3, spring_boots: 2 };
           const items = new Map([1, 2, 3].map(rank => {
             const pool = NORMAL_ITEMS.filter(item => thresholds[item] <= rank);
             return [rank, pool[Math.floor(random() * pool.length)]];

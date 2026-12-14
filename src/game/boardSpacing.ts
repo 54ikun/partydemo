@@ -1,7 +1,14 @@
 import { CubicBezierCurve3, QuadraticBezierCurve3, Vector3 } from 'three';
 
 // Clearance between players' feet, including room for the arms during a normal stride.
-export const PLAYER_SPACING = 1.40;
+export const PLAYER_SPACING = 1.85;
+export const BOARD_CHARACTER_SCALE = 1.43;
+
+// Open the front of the group and fill the flanks before the back row.
+const GROUP_OFFSETS = [
+  [-2.32, .16], [2.32, .16], [-1.73, -1.69], [1.73, -1.69],
+  [0, -2.44], [-1.25, 1.93], [1.25, 1.93],
+];
 
 function distanceXZ(a: Vector3, b: Vector3): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
@@ -42,6 +49,10 @@ export function tryBoardWalkCurve(
 export function findBoardSlot(center: Vector3, occupied: Vector3[]): Vector3 {
   const clear = (spot: Vector3) => occupied.every((other) => Math.abs(spot.y - other.y) > 1.7 || distanceXZ(spot, other) >= PLAYER_SPACING);
   if (clear(center)) return center;
+  for (const [dx,dz] of GROUP_OFFSETS) {
+    const spot = new Vector3(center.x + dx, center.y, center.z + dz);
+    if (clear(spot)) return spot;
+  }
   for (let row = 1; ; row++) {
     const radius = row * (PLAYER_SPACING + 0.02);
     // Keep half of the formation open so the player in the middle can leave.

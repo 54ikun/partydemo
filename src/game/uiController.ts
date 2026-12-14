@@ -15,6 +15,10 @@ import type { GameSnapshot, MainMenuView, PlayerState, ItemId } from './types';
 
 const MINIGAME_ACTION_KEYS: Record<MinigameAction, string> = { primary: 'Space', secondary: 'F' };
 
+function itemArt(id: ItemId): string {
+  return `<img class="pp-item-art" src="${import.meta.env.BASE_URL}assets/items/${id}.png" alt="" draggable="false">`;
+}
+
 function describeMinigameControls(manifest: MinigameManifest, touch: boolean): string {
   const actions = (['primary', 'secondary'] as const).filter((action) => manifest.actions?.[action]);
   const parts = touch
@@ -62,6 +66,9 @@ export class UiController {
   private readonly toastLayer: HTMLDivElement;
 
   private readonly topBar: HTMLDivElement;
+  private rosterExpanded = true;
+  private rosterScroll = 0;
+  private lastHudPlayer = -1;
   private readonly bottomDock: HTMLDivElement;
   private readonly bootOverlay: HTMLDivElement;
   private readonly networkStatus = document.createElement('div');
@@ -75,6 +82,7 @@ export class UiController {
   private readonly titleOverlay: HTMLDivElement;
   private readonly modalContainer: HTMLDivElement;
   private readonly routeLayer: HTMLDivElement;
+  private readonly namesLayer = document.createElement('div');
   private routeChoices: readonly BoardRouteChoice[] = [];
   private routeButtons: HTMLButtonElement[] = [];
   private readonly projectedRouteChoice = new Vector3();
@@ -112,9 +120,11 @@ export class UiController {
     this.routeLayer.className = 'pp-route-markers';
     this.routeLayer.setAttribute('role', 'group');
     this.routeLayer.setAttribute('aria-label', '棋盘岔路');
+    this.namesLayer.className = 'pp-world-names';
+    ui.root.prepend(this.namesLayer);
     ui.root.append(this.routeLayer);
 
-    // 1. Top HUD Bar (round + 4 player cards + camera toggle + home button)
+    // Board HUD: round, collapsible roster and camera controls.
     this.topBar = document.createElement('div');
     this.topBar.className = 'pp-top-bar hidden';
     this.hudLayer.append(this.topBar);
@@ -335,7 +345,8 @@ export class UiController {
     const mpSnap = this.onlineParty.getSnapshot();
     const previewState = this.controller.getPreviewState();
     const preparation = mpSnap.connectedRoom?.preparation;
-    this.networkStatus.hidden = !mpSnap.connectedRoom && !mpSnap.disconnectedRoomId;
+    this.networkStatus.hidden = (!mpSnap.connectedRoom && !mpSnap.disconnectedRoomId) ||
+      (snap.phase === 'board_turn' && !!mpSnap.connectedRoom && !preparation);
     const statusText = preparation
       ? `地图准备 #${preparation.generation} · ${Object.values(preparation.players).filter(status => status === 'ready').length}/${Object.keys(preparation.players).length} 已加载（90秒上限）`
       : mpSnap.statusMessage;
@@ -388,8 +399,12 @@ export class UiController {
       turnStep: snap.turnStep,
       boardTrial: snap.boardTrial,
       boardTrialCanAct: snap.boardTrialCanAct,
+      usedItemThisTurn: snap.usedItemThisTurn,
+      itemSelection: snap.itemSelection,
+      stepBonus: snap.stepBonus,
       presetId: snap.presetId,
       round: snap.round,
+      mineKeys: snap.mineKeys,
       activePlayerId: snap.activePlayerId,
       lastDiceValue: snap.lastDiceValue,
       remainingSteps: snap.remainingSteps,
@@ -411,7 +426,7 @@ export class UiController {
 
     const showBoardHud = snap.phase === 'board_turn';
     this.topBar.classList.toggle('hidden', !showBoardHud);
-    this.bottomDock.classList.toggle('hidden', !showBoardHud);
+    this.bottomDock.classList.toggle('hidden', !showBoardHud || snap.overviewCamera);
     this.titleOverlay.classList.toggle('hidden', snap.phase !== 'title');
     this.minigameBanner.classList.toggle('hidden', snap.phase !== 'minigame_intro');
     this.resultOverlay.classList.toggle('hidden', snap.phase !== 'minigame_result');
@@ -461,6 +476,7 @@ export class UiController {
   }
 
   public updateBoardMarkers(camera: Camera, width: number, height: number): void {
+    this.updateNames(camera,width,height);
     for (const [index, button] of this.routeButtons.entries()) {
       const projected = this.projectedRouteChoice.copy(this.routeChoices[index].position);
       projected.y += 0.3;
@@ -470,6 +486,57 @@ export class UiController {
       button.hidden = projected.z < -1 || projected.z > 1 || x < 10 || x > width - 10 || y < 10 || y > height - 10;
       if (!button.hidden) button.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
     }
+  }
+
+  private updateNames(camera: Camera, width: number, height: number): void {
+    const anchors = this.controller.getNameAnchors();
+    const layer = this.namesLayer;
+    if (layer.childElementCount !== anchors.length) {
+      layer.replaceChildren(...anchors.map(()=>document.createElement('span')));
+    }
+    const occupied: Array<{x:number;y:number;w:number}> = [];
+    const overview = this.controller.isOverviewCameraActive();
+    layer.classList.toggle('overview',overview);
+    const heads = anchors.map(({position,height:head})=>{
+      const p = this.projectedRouteChoice.copy(position);
+      p.y += head;
+      p.project(camera);
+      return {x:(1+p.x)*width/2,y:(1-p.y)*height/2,hidden:Math.abs(p.x)>1 || Math.abs(p.y)>1 || Math.abs(p.z)>1};
+    });
+    anchors.forEach(({player},i)=>{
+      const label = layer.children[i] as HTMLElement;
+      const head = heads[i];
+      label.hidden = head.hidden;
+      if (label.hidden) return;
+      if (label.textContent !== player.name) label.textContent = player.name;
+      if (label.dataset.color !== player.colorHex) {
+        label.dataset.color = player.colorHex;
+        label.style.borderColor = player.colorHex;
+      }
+      const w = label.offsetWidth;
+      const left = Math.min(width-w-3,Math.max(3,head.x-w/2));
+      let x = left;
+      const top = Math.max(3,head.y-label.offsetHeight-3);
+      let y=top;
+      const gap=label.offsetHeight+2;
+      const overlaps = () => occupied.some(r=>x < r.x+r.w+2 && x+w+2>r.x && Math.abs(y-r.y)<gap);
+      const radius = Math.min(40,height*.044);
+      const onFace = () => !overview && heads.some((h,j)=>j!==i && !h.hidden &&
+        Math.abs(x+w/2-h.x)<radius+w/2 && y+gap>h.y && y<h.y+radius*2);
+      if (overlaps() || onFace()) {
+        const side = head.x < width/2 ? -1 : 1;
+        search: for(let row=0;row<=anchors.length;row++){
+          for(const col of [0,side,-side,side*2,-side*2]){
+            const nextX=left+col*(w+4),nextY=top-row*gap;
+            if(nextX<2 || nextX+w>width-2 || nextY<2)continue;
+            x=nextX; y=nextY;
+            if(!overlaps() && !onFace())break search;
+          }
+        }
+      }
+      occupied.push({x,y,w});
+      label.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    });
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -557,7 +624,7 @@ export class UiController {
       <div class="pp-menu-header">
         <div class="pp-badge">加勒比黄金日落 · 3D 派对大乱斗</div>
         <h1 class="pp-menu-title">揍击派对 3D</h1>
-        <p class="pp-menu-sub">掷骰抢夺圣杯 · 8 大海盗道具互殴 · 3D 迷你游戏乱斗</p>
+        <p class="pp-menu-sub">掷骰抢夺圣杯 · 11 种派对道具 · 3D 迷你游戏乱斗</p>
       </div>
 
       <div class="pp-menu-nav">
@@ -1163,7 +1230,9 @@ export class UiController {
         </div>
         <div class="pp-rule-card">
           <b>四季星岛</b>
-          <p>宝石格获得钥匙，加号格回血，减号格受伤。星格可以占领，倒下后从星门复活。</p>
+          <p>倒下后在自己座号的起点复活。樱花庭补血，秋枫磨坊产钥匙，珊瑚灯塔送道具，冰晶城有特殊星门。</p>
+          <p>每次停在钥匙格，矿山岛额外存入 3 把钥匙。停在暴富格可取走全部库存。</p>
+          <p>星门可通往家园岛或命运岛。家园岛需掷出 7 或 8 才能离开；命运岛随机走一条路线，可能获得圣杯、30 把钥匙、3 件道具或直接死亡。</p>
         </div>
         <div class="pp-rule-card">
           <b>💥 道具互殴与掉钥匙</b>
@@ -1190,44 +1259,39 @@ export class UiController {
       .map((p) => {
         const rosterPlayer = this.controller.getPlayers()[p.id];
         const isActive = p.id === snap.activePlayerId;
-        const hpPct = Math.round((p.hp / rosterPlayer.maxHp) * 100);
-        const badges = [
-          p.hasCactus ? '<span class="pp-mini-tag">🌵护盾</span>' : '',
-          p.nukeTurns > 0 ? `<span class="pp-mini-tag danger">☢️禁道具${p.nukeTurns}</span>` : '',
-        ].join('');
-
+        const status = [
+          p.hasCactus ? '护盾' : '',
+          p.nukeTurns > 0 ? '禁道具' + p.nukeTurns : '',
+        ].filter(Boolean).join(' ');
+        const name = escapeHtml(p.name);
         return `
-          <div class="pp-player-card ${isActive ? 'active' : ''}" style="--p-color:${rosterPlayer.colorHex}">
-            <div class="pp-player-head">
-              <span class="pp-color-dot"></span>
-              <span class="pp-player-name">${escapeHtml(p.name)}</span>
-              ${badges}
-            </div>
-            <div class="pp-hp-track">
-              <div class="pp-hp-fill" style="width:${hpPct}%"></div>
-              <span class="pp-hp-label">❤️ ${p.hp}/${rosterPlayer.maxHp}</span>
-            </div>
-            <div class="pp-player-stats">
-              <span>🏆 <b>${p.goblets}</b></span>
-              <span>🔑 <b>${p.keys}</b></span>
-              <span>🎒 <b>${p.itemCount}</b></span>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+          <div class="pp-player-card${isActive ? ' active' : ''}" style="--p-color:${rosterPlayer.colorHex}" ${isActive ? 'aria-current="true"' : ''}>
+            <span class="pp-color-dot"></span>
+            <span class="pp-player-name" title="${name}">${name}</span>
+            <span class="pp-stat-hp${p.hp <= rosterPlayer.maxHp / 3 ? ' low' : ''}" aria-label="血量 ${p.hp}">♥ ${p.hp}</span>
+            <span aria-label="钥匙 ${p.keys}">🔑 ${p.keys}</span>
+            <span aria-label="奖杯 ${p.goblets}">🏆 ${p.goblets}</span>
+            ${status ? `<small class="pp-player-status">${status}</small>` : ''}
+          </div>`;
+      }).join('');
 
-    const tideBadge = snap.bloodTideTurns > 0 ? `<span class="pp-alert-pill">🌊 血潮 ${snap.bloodTideTurns} 回合</span>` : '';
-    const wormBadge = snap.wormTurns > 0 ? `<span class="pp-alert-pill">沙虫出没</span>` : '';
-
-    this.topBar.classList.toggle('pp-many-players', snap.players.length > 4);
+    const previous = this.topBar.querySelector<HTMLElement>('.pp-players-row');
+    if (previous?.clientHeight) this.rosterScroll = previous.scrollTop;
+    const trial = snap.boardTrial;
+    const mode = !trial || trial.c4 ? '' : trial.mode === 'movement_trial' ? '移动实验' :
+      trial.c3 ? 'C3 棋盘与小游戏' : trial.c2 ? 'C2 道具与机关' : 'C1 受限回合';
     this.topBar.innerHTML = `
       <div class="pp-round-pill">
-        <span class="pp-round-main">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c4 ? '联机棋盘比赛' : snap.boardTrial.c3 ? 'C3 棋盘与小游戏' : snap.boardTrial.c2 ? 'C2 道具与机关' : 'C1 权威连续回合') : '棋盘移动联机测试') : `第 ${snap.round}/${snap.maxRounds} 回合`}</span>
-        <span class="pp-round-sub">${snap.boardTrial ? (snap.boardTrial.mode === 'board_turns' ? (snap.boardTrial.c4 ? `第 ${snap.round}/${snap.maxRounds} 回合 · 目标圣杯 ${snap.targetGoblets}` : snap.boardTrial.c3 ? '权威小游戏回圈 · 无C4整局终局/轮数限制' : snap.boardTrial.c2 ? '权威道具/机关 · 无小游戏/终局' : '受限切片 · 禁道具/地图机关/小游戏/终局') : '实验模式 · 落点停止，不结算') : `目标 🏆${snap.targetGoblets} · 开箱 🔑40`}</span>
-        ${tideBadge}${wormBadge}
+        <strong class="pp-round-main">第 ${snap.round}/${snap.maxRounds} 回合</strong>
+        <span class="pp-round-sub">${mode || `目标 🏆${snap.targetGoblets}　开箱 🔑40`}</span>
+        <span class="pp-round-sub">矿山 🔑${snap.mineKeys}</span>
+        ${snap.bloodTideTurns ? `<span class="pp-alert-pill">血潮 ${snap.bloodTideTurns}</span>` : ''}
+        ${snap.wormTurns ? '<span class="pp-alert-pill">沙虫出没</span>' : ''}
       </div>
-      <div class="pp-players-row">${cards}</div>
+      <details class="pp-roster${snap.overviewCamera ? ' hidden' : ''}" ${this.rosterExpanded ? 'open' : ''}>
+        <summary title="展开或收起玩家列表">玩家 · ${snap.players.length}</summary>
+        <div class="pp-players-row" tabindex="0" aria-label="玩家信息">${cards}</div>
+      </details>
       <div class="pp-top-actions">
         <button id="btn-overview" class="pp-tool-btn" aria-pressed="${snap.overviewCamera}">${snap.overviewCamera ? '跟随镜头' : '全局视角'}</button>
         <button id="btn-board-settings" class="pp-tool-btn subtle">设置</button>
@@ -1236,6 +1300,25 @@ export class UiController {
       </div>
     `;
 
+    const roster = this.topBar.querySelector<HTMLDetailsElement>('.pp-roster')!;
+    const list = roster.querySelector<HTMLElement>('.pp-players-row')!;
+    const restoreList = () => {
+      if (!list.clientHeight) return;
+      list.scrollTop = this.rosterScroll;
+      const active = list.querySelector<HTMLElement>('.active');
+      if (active && this.lastHudPlayer !== snap.activePlayerId) {
+        if (active.offsetTop < list.scrollTop) list.scrollTop = active.offsetTop;
+        else if (active.offsetTop + active.offsetHeight > list.scrollTop + list.clientHeight)
+          list.scrollTop = active.offsetTop + active.offsetHeight - list.clientHeight;
+        this.lastHudPlayer = snap.activePlayerId;
+      }
+    };
+    restoreList();
+    roster.addEventListener('toggle', () => {
+      if (!roster.isConnected) return;
+      this.rosterExpanded = roster.open;
+      if (roster.open) restoreList();
+    });
     this.topBar.querySelector('#btn-overview')?.addEventListener('click', () => {
       this.controller.toggleOverviewCamera();
     });
@@ -1246,96 +1329,106 @@ export class UiController {
   }
 
   private renderBottomDock(snap: ReturnType<BoardController['getSnapshot']>): void {
-    if (snap.boardTrial) {
-      const board = snap.boardTrial;
-      const active = snap.players.find(player => player.id === snap.activePlayerId);
-      const canRoll = snap.boardTrialCanAct && board.phase === 'await_roll';
-      if (board.mode === 'board_turns') {
-        const labels: Record<string, string> = { buy: `${board.window?.keyCosts?.buy ?? '费用未知'}钥匙开箱`, skip: '路过不开箱', stay: '继续步行/留在此格', fire: `${board.window?.keyCosts?.fire ?? '费用未知'}钥匙乘大炮`, keys: '死神：吸10钥匙', hp: '死神：吸8生命' };
-        const actor = board.players[board.turnSessionId];
-        const canItem = canRoll && board.c2 && !board.usedItemThisTurn && !actor.nukeTurns;
-        const inventory = (actor.items ?? []).map(item => {
-          const def = ITEMS_CATALOG[item as ItemId];
-          if (!def) return '';
-          const targets = def.targeting === 'select_enemy' ? board.order.filter(id => id !== board.turnSessionId) : [''];
-          return targets.map(id => `<button class="pp-tool-btn" data-online-item="${escapeHtml(item)}" data-target="${escapeHtml(id)}" ${canItem ? '' : 'disabled'}>${escapeHtml(def.name)}${id ? ' → ' + escapeHtml(snap.players[board.order.indexOf(id)]?.name ?? id) : ''}</button>`).join('');
-        }).join('');
-        const choices = board.window?.choices.filter((choice): choice is string => typeof choice === 'string') ?? [];
-        this.bottomDock.innerHTML = `<div class="pp-dock-status">第 ${board.round} 轮 · 当前 ${escapeHtml(active?.name ?? '')} · ${escapeHtml(board.phase)} · 窗口 ${escapeHtml(board.window?.id ?? '—')} · 截止 ${board.window ? escapeHtml(new Date(board.window.deadline).toLocaleTimeString()) : '—'}</div><div class="pp-empty-bag">${escapeHtml(board.limits ?? '')}<br>${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><div class="pp-dock-body"><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button>${inventory}${choices.map(choice => `<button class="pp-tool-btn" data-board-choice="${escapeHtml(choice)}" ${snap.boardTrialCanAct ? '' : 'disabled'}>${escapeHtml(labels[choice] ?? choice)}</button>`).join('')}</div>`;
-        this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
-        this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-online-item]').forEach(button => button.onclick = () => this.controller.useOnlineItem(button.dataset.onlineItem!, button.dataset.target || null));
-        this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-board-choice]').forEach(button => button.onclick = () => this.controller.chooseOnlineInteraction(button.dataset.boardChoice!));
-        return;
+    const board = snap.boardTrial, active = snap.players[snap.activePlayerId];
+    const mine = board ? snap.boardTrialCanAct : active?.isHuman;
+    const selected = snap.itemSelection;
+    const dock = this.bottomDock;
+    if (selected) {
+      const def = ITEMS_CATALOG[selected.itemId];
+      const target = selected.targetId == null ? null : snap.players[selected.targetId];
+      const label = target ? `${escapeHtml(target.name)} · HP ${target.hp} · 钥匙 ${target.keys}` : def.shortDesc;
+      dock.innerHTML = `
+        ${mine && target ? `<div class="pp-stick" role="group" aria-label="切换目标">
+          <div class="pp-aim-pad" title="方向摇杆">
+            <span class="pp-knob"></span>
+            <output class="pp-aim-candidate"></output>
+          </div>
+          <button aria-label="上一位玩家" title="上一位玩家" data-cycle="-1">‹</button>
+          <button aria-label="下一位玩家" title="下一位玩家" data-cycle="1">›</button>
+        </div>` : ''}
+        <div class="pp-aim-bar">
+          <div class="pp-aim-info" role="status">${itemArt(def.id)}<span><b>${escapeHtml(active.name)} · ${def.name}</b><br>${label}</span></div>
+          ${mine ? '<div class="pp-aim-actions"><button class="pp-tool-btn" id="btn-prompt-cancel">取消</button><button class="pp-tool-btn" id="btn-confirm-item">确认使用</button></div>' : ''}
+        </div>`;
+      dock.querySelector('#btn-prompt-cancel')?.addEventListener('click',()=>this.controller.cancelPrompt());
+      dock.querySelector('#btn-confirm-item')?.addEventListener('click',()=>this.controller.confirmItem());
+      const stick = dock.querySelector<HTMLElement>('.pp-stick');
+      if (stick) {
+        const knob = stick.querySelector<HTMLElement>('.pp-knob')!;
+        stick.querySelectorAll<HTMLButtonElement>('[data-cycle]').forEach(btn=>{
+          btn.onclick = () => this.controller.cycleItemTarget(Number(btn.dataset.cycle));
+        });
+        const pad = stick.querySelector<HTMLElement>('.pp-aim-pad')!;
+        const candidate = pad.querySelector<HTMLElement>('output')!;
+        const aim = (e: PointerEvent, commit = false) => {
+          if (!pad.hasPointerCapture(e.pointerId)) return;
+          const rect = pad.getBoundingClientRect();
+          const dx = e.clientX - rect.left - rect.width/2;
+          const dy = e.clientY - rect.top - rect.height/2;
+          const scale = Math.max(rect.width*.28, Math.hypot(dx,dy));
+          const x = dx/scale, y = dy/scale;
+          knob.style.transform = `translate(${x*64}%,${y*64}%)`;
+          const id = this.controller.aimItem(x,y,commit);
+          candidate.textContent = id == null ? '' : snap.players[id].name;
+        };
+        pad.onpointerdown = e => {
+          if (!e.isPrimary || e.button !== 0) return;
+          pad.setPointerCapture(e.pointerId);
+          aim(e);
+        };
+        pad.onpointermove = e => aim(e);
+        pad.onpointerup = e => aim(e,true);
+        pad.onlostpointercapture = () => {
+          knob.style.transform = '';
+          candidate.textContent = '';
+        };
       }
+      return;
+    }
+
+    if (snap.turnStep === 'action_choice' && (!board || board.c2)) {
+      const counts = new Map<ItemId,number>();
+      for (const id of active.items) counts.set(id,(counts.get(id) ?? 0)+1);
+      const usable = mine && !snap.usedItemThisTurn && !active.nukeTurns;
+      const slots = Object.values(ITEMS_CATALOG).map(def => {
+        const count = counts.get(def.id) ?? 0;
+        return `<button type="button" class="pp-inventory-slot ${count ? 'stock' : ''}" data-item="${def.id}"
+          title="${def.name}：${def.shortDesc}" aria-label="${def.name} × ${count}" ${usable && count ? '' : 'disabled'}>
+          ${itemArt(def.id)}<b>${count}</b></button>`;
+      }).join('');
+      const status = active.nukeTurns ? '污染中' : snap.stepBonus ? '额外 +3 步' : snap.usedItemThisTurn ? '已使用' : '道具栏';
+      dock.innerHTML = `<div class="pp-dock-status">${escapeHtml(active.name)} · ${status}</div>
+        <div class="pp-belt"><div class="pp-inventory">${slots}</div>
+        <button id="btn-roll-dice" class="pp-roll-btn" ${mine ? '' : 'disabled'}>掷骰前进</button></div>`;
+      dock.querySelectorAll<HTMLButtonElement>('[data-item]').forEach(btn=>{
+        btn.onclick = () => this.controller.requestUseItem(btn.dataset.item as ItemId);
+      });
+      dock.querySelector('#btn-roll-dice')?.addEventListener('click',()=>this.controller.rollDice());
+      return;
+    }
+    if (board?.mode === 'board_turns') {
+        const labels: Record<string, string> = { buy: `${board.window?.keyCosts?.buy ?? '费用未知'}钥匙开箱`, skip: '路过不开箱', stay: '继续步行/留在此格', fire: `${board.window?.keyCosts?.fire ?? '费用未知'}钥匙乘大炮`, keys: '死神：吸10钥匙', hp: '死神：吸8生命' };
+      const choices = board.window?.choices.filter((choice): choice is string => typeof choice === 'string') ?? [];
+      const hint = board.phase === 'branch_choice' ? '选择路线' : board.phase === 'moving' ? `剩余 ${board.remainingSteps} 步` : board.notice;
+      dock.innerHTML = `<div class="pp-dock-status">${escapeHtml(active?.name ?? '')} · ${escapeHtml(hint ?? '')}</div>
+        <div class="pp-dock-body">
+          ${choices.map(choice => `<button class="pp-tool-btn" data-board-choice="${escapeHtml(choice)}" ${mine ? '' : 'disabled'}>${escapeHtml(labels[choice] ?? choice)}</button>`).join('')}
+          ${board.phase === 'await_roll' ? `<button id="btn-roll-dice" class="pp-roll-btn" ${mine ? '' : 'disabled'}>掷骰前进</button>` : ''}
+        </div>`;
+      dock.querySelector('#btn-roll-dice')?.addEventListener('click',()=>this.controller.rollDice());
+      dock.querySelectorAll<HTMLButtonElement>('[data-board-choice]').forEach(button => button.onclick = () => this.controller.chooseOnlineInteraction(button.dataset.boardChoice!));
+      return;
+    }
+    if (board) {
+      const canRoll = mine && board.phase === 'await_roll';
       const status = board.phase === 'landing_pending' ? '已抵达落点，实验停止；不结算格子、道具、机关、回合或小游戏。' : board.phase === 'branch_choice' ? (snap.boardTrialCanAct ? '请选择棋盘上的路线标记。' : `等待玩家 ${active?.name ?? ''} 选择路线。`) : board.phase === 'moving' ? `服务器移动中 · 剩余 ${board.remainingSteps} 步` : snap.boardTrialCanAct ? '轮到你掷骰，点数和移动由服务器决定。' : `等待玩家 ${active?.name ?? ''} 掷骰。`;
       this.bottomDock.innerHTML = `<div class="pp-dock-status">${escapeHtml(status)}</div><div class="pp-dock-body"><div class="pp-empty-bag">${escapeHtml(board.notice)} · 骰子 ${board.diceValue || '—'}</div><button id="btn-roll-dice" class="pp-roll-btn" ${canRoll ? '' : 'disabled'}>掷骰前进</button></div>`;
       this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => this.controller.rollDice());
       return;
     }
-    const human = snap.players[0];
-    const active = snap.players[snap.activePlayerId];
-    const isHumanAction = snap.activePlayerId === 0 && snap.turnStep === 'action_choice';
-    const canUseItems = isHumanAction && human.nukeTurns <= 0;
 
-    const itemButtons =
-      human.items.length === 0
-        ? '<div class="pp-empty-bag">背包暂无道具（踩蓝色道具格或赢小游戏获取）</div>'
-        : human.items
-            .map((id, idx) => {
-              const def = ITEMS_CATALOG[id];
-              return `
-                <button
-                  id="btn-item-${idx}"
-                  class="pp-item-btn ${def.isSuper ? 'super' : ''}"
-                  data-item="${id}"
-                  ${canUseItems ? '' : 'disabled'}
-                  title="${def.shortDesc}"
-                >
-                  <span class="pp-item-icon">${def.icon}</span>
-                  <span class="pp-item-text">
-                    <b>${def.name}</b>
-                    <small>${def.shortDesc}</small>
-                  </span>
-                </button>
-              `;
-            })
-            .join('');
-
-    let statusText = '';
-    if (snap.activePlayerId === 0) {
-      if (snap.turnStep === 'action_choice') {
-        statusText = human.nukeTurns > 0 ? '☢️ 核废料污染中（本回合禁用道具），请直接掷骰！' : '轮到你行动：可先用 1 件道具，或直接掷骰！';
-      } else if (snap.turnStep === 'moving') {
-        statusText = `正在前进 · 剩余 ${snap.remainingSteps} 步`;
-      } else if (snap.turnStep === 'branch_choice') {
-        statusText = `点击棋盘上的路线标记 · 剩余 ${snap.remainingSteps} 步`;
-      } else {
-        statusText = '动作结算中...';
-      }
-    } else {
-      statusText = `电脑对手【${escapeHtml(active.name)}】正在思考与行动...`;
-    }
-
-    this.bottomDock.innerHTML = `
-      <div class="pp-dock-status">${statusText}</div>
-      <div class="pp-dock-body">
-        <div class="pp-items-strip">${itemButtons}</div>
-        <button id="btn-roll-dice" class="pp-roll-btn" ${isHumanAction ? '' : 'disabled'}>
-          🎲 掷骰前进 ${this.touch ? '' : '<small>(Space)</small>'}
-        </button>
-      </div>
-    `;
-
-    this.bottomDock.querySelectorAll<HTMLButtonElement>('[data-item]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const itemId = btn.dataset.item as keyof typeof ITEMS_CATALOG;
-        this.controller.requestUseItem(itemId);
-      });
-    });
-
-    this.bottomDock.querySelector('#btn-roll-dice')?.addEventListener('click', () => {
-      this.controller.rollDice();
-    });
+    const hint = snap.turnStep === 'branch_choice' ? '选择路线' : snap.turnStep === 'moving' ? `剩余 ${snap.remainingSteps} 步` : '行动中';
+    dock.innerHTML = `<div class="pp-dock-status">${escapeHtml(active.name)} · ${hint}</div>`;
   }
 
   private renderPromptModal(prompt: NonNullable<ReturnType<BoardController['getActivePrompt']>>): void {
@@ -1404,7 +1497,7 @@ export class UiController {
     const rows = snap.minigameStandings
       .map((s) => {
         const player = this.controller.getPlayers()[s.playerId];
-        const itemLabel = s.itemAwarded ? `${ITEMS_CATALOG[s.itemAwarded].icon} ${ITEMS_CATALOG[s.itemAwarded].name}` : '—';
+        const itemLabel = s.itemAwarded ? `${itemArt(s.itemAwarded)} ${ITEMS_CATALOG[s.itemAwarded].name}` : '—';
         return `
           <div class="pp-result-row">
             <span class="pp-rank-num">#${s.rank}</span>
@@ -1434,7 +1527,7 @@ export class UiController {
 
   private renderPodiumOverlay(snap: ReturnType<BoardController['getSnapshot']>): void {
     const allPlayers = this.controller.getPlayers();
-    const ranked = [...allPlayers].sort((a, b) => (b.goblets !== a.goblets ? b.goblets - a.goblets : b.keys - a.keys));
+    const ranked = this.controller.podiumOrder;
     const champ = ranked[0];
 
     const awardsHtml = snap.awards
@@ -1453,7 +1546,7 @@ export class UiController {
       .map(
         (p, idx) => `
         <div class="pp-stand-item ${idx === 0 ? 'champ' : ''}">
-          <span>${idx === 0 ? '👑' : idx === 3 ? '⛓️' : `#${idx + 1}`} <b style="color:${p.colorHex}">${escapeHtml(p.name)}</b></span>
+          <span>#${idx+1} <b style="color:${p.colorHex}">${escapeHtml(p.name)}</b></span>
           <span>🏆 ${p.goblets} · 🔑 ${p.keys}</span>
         </div>
       `,
@@ -1462,12 +1555,15 @@ export class UiController {
 
     this.podiumOverlay.innerHTML = `
       <div class="pp-podium-banner">
-        <span class="pp-badge">Pummel Awards 终局颁奖</span>
-        <h2>👑 派对总冠军：${escapeHtml(champ.name)}（${champ.goblets} 座圣杯）</h2>
+        <span>星岛颁奖典礼</span>
+        <h2>冠军 · ${escapeHtml(champ.name)}　${champ.goblets} 座圣杯</h2>
       </div>
       <div class="pp-podium-footer">
-        <div class="pp-awards-row">${awardsHtml}</div>
-        <div class="pp-stand-row">${standHtml}</div>
+        <details class="pp-results">
+          <summary>排名与奖项</summary>
+          <div class="pp-stand-row">${standHtml}</div>
+          <div class="pp-awards-row">${awardsHtml}</div>
+        </details>
         <div class="pp-btn-row">
           <button id="btn-restart-party" class="pp-primary-btn">🔄 再来一局</button>
           <button id="btn-podium-home" class="pp-secondary-btn inline">🏠 返回主菜单</button>
@@ -1497,6 +1593,7 @@ export class UiController {
     this.titleOverlay.remove();
     this.modalContainer.remove();
     this.routeLayer.remove();
+    this.namesLayer.remove();
     this.minigameBanner.remove();
     this.minigameHud.remove();
     this.minigameTouch?.remove();

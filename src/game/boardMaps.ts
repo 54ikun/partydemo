@@ -15,6 +15,7 @@ export const BOARD_MAPS = {
 export const sourceMaps = { astral };
 const nodeTypes: BoardNodeType[] = [
   'path', 'start', 'heal', 'heal', 'key', 'key', 'skull', 'item', 'event', 'reaper', 'key', 'graveyard',
+  'warp', 'spring', 'fortune', 'home', 'exit', 'entry', 'prize', 'ice',
 ];
 
 export function boardAssetUrl(map: BoardMapId, extension: 'glb' | 'webp'): string {
@@ -30,14 +31,14 @@ export function createBoardMap(map: BoardMapId) {
   const nodes = source.nodes.map((origin, id): BoardNode => {
     const [x, y, z] = origin.position;
     const type = nodeTypes[origin.kind];
-    const rewardSpace = type === 'key' || type === 'item' || type === 'heal' || type === 'reaper';
+    const rewardSpace = type === 'key' || type === 'heal' || type === 'reaper';
     return {
       id, x, y: y + .055, z, type,
       name: origin.name,
-      amount: spaceAmount(origin.kind),
+      amount: 'amount' in origin ? origin.amount ?? spaceAmount(origin.kind) : spaceAmount(origin.kind),
       isWaterZone: false,
-      canSpawnChest: type !== 'path' && type !== 'graveyard' && origin.edges.filter(([, transition]) => transition !== 2).length === 1,
-      canSpawnWeaponCache: rewardSpace,
+      canSpawnChest: origin.zone !== 'Dock' && (rewardSpace || type === 'skull') && origin.edges.filter(([, transition]) => transition !== 2).length === 1,
+      canSpawnWeaponCache: origin.zone !== 'Dock' && rewardSpace,
       edges: origin.edges.map(([to, transition]) => transition === 2
         ? { to, moveType: 'cannon', keyCost: CANNON_KEY_COST }
         : { to, moveType: 'walk' }),
