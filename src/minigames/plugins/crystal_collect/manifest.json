@@ -1,0 +1,16 @@
+{
+  "id": "crystal_collect",
+  "version": 1,
+  "name": "星光争夺",
+  "icon": "✦",
+  "goal": "触碰星光得分：蓝色 1 分、紫色 3 分、金色 5 分。",
+  "hint": "蓝星 1 分 · 紫星 3 分 · 金星 5 分",
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 30,
+  "enabled": true,
+  "order": 30,
+  "scoring": "score",
+  "inputLayout": "move",
+  "camera": { "height": 14.3, "depth": 11.3, "lookY": -0.25 }
+}

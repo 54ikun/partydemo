@@ -7,7 +7,7 @@ import type { OnlineLobbySnapshot, OnlinePartySystem } from '../multiplayer/onli
 import { CHARACTER_COLOR_SWATCHES, ORIGINAL_CHARACTERS } from './assetSlots';
 import type { BoardController, BoardRouteChoice, ToastEvent } from './boardController';
 import { ITEMS_CATALOG, MATCH_PRESETS } from './config';
-import type { MinigameTouchControl } from '../minigames/input';
+import { MinigameTouch } from '../minigames/touch';
 import { getMinigameManifest } from '../minigames/registry';
 import type { MinigameAction, MinigameManifest } from '../minigames/sdk';
 import { sound } from './sound';
@@ -24,7 +24,8 @@ function describeMinigameControls(manifest: MinigameManifest, touch: boolean): s
   const parts = touch
     ? actions.length ? [`右侧按钮${actions.map((action) => manifest.actions![action]).join(' / ')}`] : []
     : actions.map((action) => `${MINIGAME_ACTION_KEYS[action]} ${manifest.actions![action]}`);
-  return `${touch ? '左侧方向键移动' : 'WASD 或方向键移动'}${parts.map((part) => `，${part}`).join('')}。`;
+  if (manifest.inputLayout !== 'action') parts.unshift(touch ? '左侧摇杆移动' : 'WASD 或方向键移动');
+  return parts.join('，') + '。';
 }
 
 function escapeHtml(raw: string): string {
@@ -92,8 +93,7 @@ export class UiController {
   private readonly minigameTime: HTMLSpanElement;
   private readonly minigameAlive: HTMLSpanElement;
   private readonly minigameTip: HTMLDivElement;
-  private readonly minigameTouch: HTMLDivElement | null;
-  private readonly touchReleases = new Map<number, () => void>();
+  private readonly minigameTouch: MinigameTouch | null;
   private readonly resultOverlay: HTMLDivElement;
   private readonly podiumOverlay: HTMLDivElement;
 
@@ -156,7 +156,7 @@ export class UiController {
       this.openSettings();
     });
     this.hudLayer.append(this.minigameHud);
-    this.minigameTouch = touch ? this.createMinigameTouch(ui.root) : null;
+    this.minigameTouch = touch ? new MinigameTouch(ui.root) : null;
 
     // 4. On-demand loading overlay; values come from completed preparation stages.
     this.bootOverlay = document.createElement('div');
@@ -291,51 +291,7 @@ export class UiController {
 
   public joinLobbySeat(): void { this.partyLobby.joinFromKeyboard(); }
 
-  private createMinigameTouch(root: HTMLElement): HTMLDivElement {
-    const controls = document.createElement('div');
-    controls.className = 'pp-minigame-touch';
-    controls.hidden = true;
-    controls.setAttribute('role', 'group');
-    controls.setAttribute('aria-label', '小游戏触控');
-    controls.innerHTML = `
-      <div class="pp-minigame-dpad">
-        <button type="button" data-control="up" aria-label="上移">↑</button>
-        <button type="button" data-control="left" aria-label="左移">←</button>
-        <button type="button" data-control="down" aria-label="下移">↓</button>
-        <button type="button" data-control="right" aria-label="右移">→</button>
-      </div>
-      <button type="button" data-control="primary" hidden></button>
-      <button type="button" data-control="secondary" hidden></button>
-    `;
-    for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
-      const control = button.dataset.control as MinigameTouchControl;
-      button.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0 || button.hasAttribute('data-held') || controls.hidden) return;
-        event.preventDefault();
-        const minigame = this.controller.minigame;
-        button.setPointerCapture(event.pointerId);
-        button.setAttribute('data-held', '');
-        minigame.setTouchControl(control, true);
-        this.touchReleases.set(event.pointerId, () => {
-          minigame.setTouchControl(control, false);
-          button.removeAttribute('data-held');
-          this.touchReleases.delete(event.pointerId);
-          if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
-        });
-      });
-      const release = (event: PointerEvent) => this.touchReleases.get(event.pointerId)?.();
-      button.addEventListener('pointerup', release);
-      button.addEventListener('pointercancel', release);
-      button.addEventListener('lostpointercapture', release);
-    }
-    root.append(controls);
-    window.addEventListener('blur', this.releaseMinigameTouch);
-    return controls;
-  }
-
-  public readonly releaseMinigameTouch = () => {
-    for (const release of this.touchReleases.values()) release();
-  };
+  public readonly releaseMinigameTouch = () => this.minigameTouch?.release();
 
   public render(): void {
     const snap = this.controller.getSnapshot();
@@ -364,14 +320,7 @@ export class UiController {
     if (snap.phase === 'minigame_play' && manifest) {
       this.minigameHud.className = 'pp-mg-hud';
       this.minigameTip.hidden = this.touch;
-      if (this.minigameTouch) {
-        this.minigameTouch.hidden = false;
-        for (const button of this.minigameTouch.querySelectorAll<HTMLButtonElement>('[data-control="primary"], [data-control="secondary"]')) {
-          const label = manifest.actions?.[button.dataset.control as MinigameAction] ?? '';
-          if (button.textContent !== label) button.textContent = label;
-          button.hidden = !label;
-        }
-      }
+      this.minigameTouch?.show(manifest, this.controller.minigame);
       const texts: [HTMLElement, string][] = [
         [this.minigameName, `${manifest.icon} ${manifest.name}`],
         [this.minigameTime, `\u23F1 ${snap.minigameTimeLeft.toFixed(1)}s`],
@@ -385,10 +334,7 @@ export class UiController {
       }
     } else {
       this.minigameHud.className = 'pp-mg-hud hidden';
-      if (this.minigameTouch && !this.minigameTouch.hidden) {
-        this.minigameTouch.hidden = true;
-        this.releaseMinigameTouch();
-      }
+      this.minigameTouch?.hide();
     }
 
     const fullPlayers = this.controller.getPlayers();
@@ -1596,9 +1542,7 @@ export class UiController {
     this.namesLayer.remove();
     this.minigameBanner.remove();
     this.minigameHud.remove();
-    this.minigameTouch?.remove();
-    this.releaseMinigameTouch();
-    window.removeEventListener('blur', this.releaseMinigameTouch);
+    this.minigameTouch?.dispose();
     this.resultOverlay.remove();
     this.podiumOverlay.remove();
   }

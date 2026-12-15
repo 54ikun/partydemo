@@ -1,21 +1,25 @@
-import type { MinigameFactory, MinigameManifest } from './sdk';
+import catalog, { legacyFolders } from 'virtual:minigame-catalog';
+import { compareManifests, manifestProblem, supportsPlayers } from '../domain/minigame-manifest.mjs';
+import type { LegacyManifest, MinigameFactory, MinigameManifest, SimulationRules } from './sdk';
 
 interface MinigameEntry {
   readonly manifest: MinigameManifest;
   readonly load: () => Promise<MinigameFactory>;
 }
 
-const ID_PATTERN = /^[a-z][a-z0-9_]{1,47}$/;
 const entries = new Map<string, MinigameEntry>();
+const sharedIds = new Set(catalog.map(m => m.id));
 const loaded = new Map<string, MinigameFactory>();
+const rules = new Map<string, SimulationRules>();
 const failed = new Set<string>();
 
 /** 运行时注册（如外部包或调试插件）。目录内插件会被自动发现，无需调用。 */
-export function registerMinigame(manifest: MinigameManifest, load: () => Promise<MinigameFactory>): boolean {
-  const problem = !ID_PATTERN.test(manifest.id) ? 'id 格式无效'
-    : entries.has(manifest.id) ? 'id 重复'
-      : !(manifest.durationSec > 0) ? 'durationSec 必须为正数'
-        : '';
+export function registerMinigame(source: LegacyManifest, load: () => Promise<MinigameFactory>): boolean {
+  const manifest: MinigameManifest = {
+    version: 1, enabled: true, order: 100, minPlayers: 2, maxPlayers: 8,
+    inputLayout: Object.keys(source.actions ?? {}).length ? 'move_actions' : 'move', ...source,
+  };
+  const problem = entries.has(manifest.id) ? 'id 重复' : manifestProblem(manifest);
   if (problem) {
     console.error(`[minigames] 跳过插件 ${manifest.id}：${problem}`);
     return false;
@@ -24,11 +28,20 @@ export function registerMinigame(manifest: MinigameManifest, load: () => Promise
   return true;
 }
 
-const manifestModules = import.meta.glob<MinigameManifest>('./plugins/*/manifest.ts', { eager: true, import: 'default' });
+const manifestModules = import.meta.glob<LegacyManifest>('./plugins/*/manifest.ts', { eager: true, import: 'default' });
 const sessionModules = import.meta.glob<MinigameFactory>('./plugins/*/session.ts', { import: 'default' });
+const simulationModules = import.meta.glob<SimulationRules>('./plugins/*/simulation.mjs');
 
+for (const manifest of catalog) {
+  const load = sessionModules[`./plugins/${manifest.id}/session.ts`];
+  if (load) registerMinigame(manifest, load);
+  else console.error(`[minigames] ${manifest.id}: 缺少 session.ts`);
+}
+
+// Legacy TypeScript manifests are client-only until they have a shared descriptor.
 for (const [path, manifest] of Object.entries(manifestModules)) {
   const folder = path.split('/')[2];
+  if (!legacyFolders.includes(folder)) continue;
   const load = sessionModules[`./plugins/${folder}/session.ts`];
   if (manifest?.id !== folder) console.error(`[minigames] 跳过 ${path}：manifest.id 须与目录名 ${folder} 一致`);
   else if (!load) console.error(`[minigames] 跳过 ${folder}：缺少 session.ts`);
@@ -40,22 +53,28 @@ export function getMinigameManifest(id: string | null | undefined): MinigameMani
 }
 
 /** 可进入轮换的小游戏，按 order、id 排序；给出人数时只保留支持该人数的。 */
-export function listMinigames(playerCount?: number): MinigameManifest[] {
-  const fits = (m: MinigameManifest) =>
-    playerCount === undefined || (playerCount >= (m.minPlayers ?? 1) && playerCount <= (m.maxPlayers ?? Infinity));
+export function listMinigames(playerCount?: number, scope: 'local' | 'shared' = 'local'): MinigameManifest[] {
   return [...entries.values()]
     .map((entry) => entry.manifest)
-    .filter((m) => m.enabled !== false && !failed.has(m.id) && fits(m))
-    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id));
+    .filter(m => scope === 'local' || sharedIds.has(m.id))
+    .filter((m) => m.enabled && !failed.has(m.id) && supportsPlayers(m, playerCount))
+    .sort(compareManifests);
 }
 
 /** 进局前预载会话代码，使回合末开场无需等待网络。单个插件加载失败只将其移出轮换。 */
 export async function preloadMinigames(ids: readonly string[]): Promise<void> {
   await Promise.all(ids.map(async (id) => {
     const entry = entries.get(id);
-    if (!entry || loaded.has(id)) return;
+    if (!entry?.manifest.enabled || loaded.has(id)) return;
     try {
-      loaded.set(id, await entry.load());
+      const loadRules = simulationModules[`./plugins/${id}/simulation.mjs`];
+      const [factory, simulation] = await Promise.all([entry.load(), sharedIds.has(id) ? loadRules?.() : undefined]);
+      if (typeof factory !== 'function') throw new Error('session.ts 缺少默认工厂函数');
+      if (sharedIds.has(id) && (typeof simulation?.createMinigame !== 'function' || typeof simulation.stepMinigame !== 'function')) {
+        throw new Error('simulation.mjs 缺少有效的模拟入口');
+      }
+      if (simulation) rules.set(id, simulation);
+      loaded.set(id, factory);
       failed.delete(id);
     } catch (error) {
       console.error(`[minigames] 插件 ${id} 加载失败，已移出轮换，可按 id 重试`, error);
@@ -66,4 +85,8 @@ export async function preloadMinigames(ids: readonly string[]): Promise<void> {
 
 export function getLoadedMinigame(id: string): MinigameFactory | null {
   return loaded.get(id) ?? null;
+}
+
+export function getLoadedSimulation(id: string): SimulationRules | undefined {
+  return rules.get(id);
 }

@@ -20,7 +20,8 @@ import { BoardDice } from './boardDice';
 import { BoardEffects, preloadItems, type BoardEffectTask } from './boardEffects';
 import { COLORS, normalizeLook, type OriginalCharacterId } from '../domain/lobby-rules.mjs';
 import { collectAt, useItem, preTurn, landExtension, roundExtensions, type ItemResult } from '../domain/board-items.mjs';
-import { minigameKeys, settleMatch } from '../domain/board-rewards.mjs';
+import { settleMatch } from '../domain/board-rewards.mjs';
+import { createMinigameSettlement, type MinigameSettlement } from '../domain/minigame-rewards.mjs';
 import { saveCheckpoint, type LobbyMatch, type MatchCheckpoint } from './lobbyState';
 import {
   buildBoardScene,
@@ -387,11 +388,23 @@ export class BoardController {
     if (!mini) return;
     if (this.onlineMinigameGeneration !== mini.generation) {
       this.clearOnlineBoardMotion();
+      if (this.onlineMinigameGeneration) this.minigame.stopAndHide();
       this.onlineMinigameGeneration = mini.generation;
       const generation = mini.generation;
       const request = this.matchRequest;
-      const current = () => !this.disposed && request === this.matchRequest
+      let failed = false;
+      const current = () => !failed && !this.disposed && request === this.matchRequest
         && this.onlineMinigame?.generation === generation && this.authoritativeBoard !== null;
+      const onError = (error: unknown) => {
+        if (!current()) return;
+        failed = true;
+        this.onlineMinigameReady = '';
+        if (this.onlineMinigame?.phase === 'loading') this.commandSink?.('minigame_load_failed', { generation });
+        else {
+          console.error('[minigames] 联机表现失败', error);
+          this.emitToast('小游戏显示异常，等待服务端结果', 'danger');
+        }
+      };
       this.onlineMinigameReady = '';
       this.minigameStandings = [];
       this.visuals.boardGroup.visible = false;
@@ -399,7 +412,10 @@ export class BoardController {
       void preloadMinigames([mini.simulation.id]).then(async () => {
         if (!current()) return;
         this.minigame.start(mini.simulation.id, this.players, () => {}, {
+          seed: mini.seed, durationSec: mini.simulation.durationSec,
           authority: () => this.onlineMinigame?.generation === generation ? this.onlineMinigame.simulation : mini.simulation,
+          networkPhase: () => this.onlineMinigame?.phase ?? 'loading',
+          onError,
           sendInput: intent => {
             const snapshot = this.onlineMinigame;
             if (current() && snapshot?.phase === 'playing') this.commandSink?.('minigame_input', { generation, tick: snapshot.simulation.tick, intent });
@@ -409,9 +425,7 @@ export class BoardController {
         if (!current()) return;
         this.onlineMinigameReady = generation;
         if (this.onlineMinigame?.phase === 'loading') this.commandSink?.('minigame_ready', { generation });
-      }).catch(() => {
-        if (current()) this.commandSink?.('minigame_load_failed', { generation });
-      });
+      }).catch(onError);
     }
     if (mini.phase === 'loading' && !mini.ready[this.selfSessionId] && this.onlineMinigameReady === mini.generation) {
       this.commandSink?.('minigame_ready', { generation: mini.generation });
@@ -720,6 +734,8 @@ export class BoardController {
 
   private minigameStandings: MinigameStanding[] = [];
   private nextMinigameIdx = 0;
+  private localMinigameGeneration = 0;
+  private startWhenReady = false;
   private awards: AwardResult[] = [];
   private winnerId: number | null = null;
   private totalTurnsTaken = 0;
@@ -1997,71 +2013,64 @@ export class BoardController {
   //  MINIGAME PHASE & REWARDS
   // ═══════════════════════════════════════════════════════════
 
-  private enterMinigameIntro(): void {
-    const pool = listMinigames(this.players.length);
-    if (pool.length === 0) throw new Error('没有支持当前人数的小游戏插件');
-    const chosen = pool[this.nextMinigameIdx % pool.length].id;
-    this.nextMinigameIdx += 1;
-
+  private async enterMinigameIntro(): Promise<void> {
+    const request = this.matchRequest;
+    const generation = ++this.localMinigameGeneration;
+    const current = () => !this.disposed && request === this.matchRequest && generation === this.localMinigameGeneration && !this.authoritativeBoard;
+    const failed = (error: unknown) => {
+      if (!current()) return;
+      console.error('[minigames] 单机小游戏已取消', error);
+      this.returnToMainMenu();
+      this.emitToast('小游戏加载或运行失败，本局未发奖，可从检查点重试', 'danger');
+    };
+    this.activeTask = null;
+    this.startWhenReady = false;
     this.phase = 'minigame_intro';
     this.activePrompt = null;
     this.visuals.boardGroup.visible = false;
     this.minigameStandings = [];
-    this.minigame.start(
-      chosen,
-      this.players,
-      (standings) => this.handleMinigameComplete(standings),
-      { durationSec: this.preset.id === 'quick' ? 5.8 : undefined },
-    );
-    // Pause minigame ticking until intro finishes or user clicks "Start Minigame"
-    this.minigame.group.visible = true;
-    this.notify();
-
-    this.scheduleAfter(this.preset.id === 'quick' ? 0.85 : 2.0, () => {
-      if (this.phase === 'minigame_intro') {
-        this.beginMinigamePlay();
-      }
-    });
+    try {
+      const pool = listMinigames(this.players.length);
+      if (!pool.length) throw new Error('没有支持当前人数的小游戏插件');
+      const chosen = pool[this.nextMinigameIdx++ % pool.length];
+      const settle = createMinigameSettlement(this.players.map(p => p.id), chosen.scoring, Math.random);
+      this.minigame.start(chosen.id, this.players, standings => {
+        if (!current() || this.phase !== 'minigame_play') return;
+        let result;
+        try {
+          result = settle(standings, id => this.players.find(p => p.id === id));
+        } catch (error) {
+          failed(error);
+          return;
+        }
+        if (result) this.handleMinigameComplete(result);
+      }, { durationSec: this.preset.id === 'quick' ? 5.8 : undefined, onError: failed });
+      this.notify();
+      await this.minigame.ready();
+      if (!current() || this.phase !== 'minigame_intro') return;
+      if (this.startWhenReady) this.beginMinigamePlay();
+      else this.scheduleAfter(this.preset.id === 'quick' ? 0.85 : 2.0, () => {
+        if (current()) this.beginMinigamePlay();
+      });
+    } catch (error) {
+      failed(error);
+    }
   }
 
   public beginMinigamePlay(): void {
     if (this.authoritativeBoard) return;
     if (this.phase !== 'minigame_intro') return;
+    if (!this.minigame.beginPlay()) { this.startWhenReady = true; return; }
     this.activeTask = null;
     this.phase = 'minigame_play';
     sound.chestFanfare();
     this.notify();
   }
 
-  private handleMinigameComplete(standings: MinigameStanding[]): void {
+  private handleMinigameComplete(result: MinigameSettlement): void {
     this.minigamesCompleted += 1;
-
-    // Fair non-inverted tiered item assignment (per v1.13.4 rule)
-    const itemByRank = new Map<number, ItemId>();
-    for (const rank of [1, 2, 3]) {
-      const eligible = NORMAL_ITEM_POOL.filter((id) => ITEMS_CATALOG[id].minigameMinRank <= rank);
-      if (eligible.length > 0) {
-        itemByRank.set(rank, eligible[Math.floor(Math.random() * eligible.length)]);
-      }
-    }
-
-    for (const s of standings) {
-      const player = this.players[s.playerId];
-      const keysEarned = minigameKeys(s.rank);
-      const itemEarned = s.rank <= 3 ? (itemByRank.get(s.rank) ?? null) : null;
-      s.keysAwarded = keysEarned;
-      s.itemAwarded = itemEarned;
-
-      player.keys += keysEarned;
-      player.telemetry.keysGained += keysEarned;
-      if (itemEarned) player.items.push(itemEarned);
-      if (s.rank === 1) player.telemetry.minigamesWon += 1;
-      if (s.rank === this.players.length) player.telemetry.minigamesLost += 1;
-    }
-
-    // Minigame placement determines next round turn order
-    this.turnOrder = standings.map((s) => s.playerId);
-    this.minigameStandings = standings;
+    this.turnOrder = result.order;
+    this.minigameStandings = result.rewards.map(s => ({ ...s, itemAwarded: s.itemAwarded as ItemId | null }));
     this.phase = 'minigame_result';
     sound.chestFanfare();
     this.notify();

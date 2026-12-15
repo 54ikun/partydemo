@@ -1,11 +1,44 @@
-export interface SimulationIntent { moveX: number; moveZ: number; primary: boolean; secondary: boolean }
-export interface SimulationPlayer { id: number; ai: boolean; x: number; y: number; z: number; vx: number; vy: number; vz: number; alive: boolean; eliminatedAt: number; grounded: boolean; lastGroundedTick: number; jumpsUsed: number; jumpSerial: number; primaryHeld: boolean; aiTimer: number; aiTargetX: number; aiTargetZ: number }
-export interface SimulationBlock { gx: number; gz: number; x: number; z: number; state: 'solid' | 'shaking' | 'fallen'; timer: number }
-export interface SimulationStanding { playerId: number; rank: number; survivedSec: number; eliminated: boolean }
-export interface MinigameSimulation { id: string; durationSec: number; tick: number; elapsed: number; ended: boolean; standings: SimulationStanding[]; serial: number; waveTimer: number; players: SimulationPlayer[]; balls: Array<{ id: number; x: number; y: number; z: number; vx: number; vz: number; life: number }>; blocks: SimulationBlock[] }
+/** Four-field transport: primary is a pulse, not the local held state. */
+export interface WireIntent { readonly moveX: number; readonly moveZ: number; readonly primary: boolean; readonly secondary: boolean }
+export interface SimulationIntent extends WireIntent {
+  readonly aimX?: number;
+  readonly aimZ?: number;
+  readonly primaryPressed: boolean;
+  readonly primaryReleased: boolean;
+  readonly secondaryPressed: boolean;
+  readonly secondaryReleased: boolean;
+}
+type InputMap = ReadonlyMap<number, SimulationIntent>;
+export interface SimulationPlayer {
+  id: number; ai: boolean; score?: number;
+  x: number; y: number; z: number; vx: number; vy: number; vz: number;
+  alive: boolean; eliminatedAt: number; grounded: boolean; lastGroundedTick: number;
+  jumpsUsed: number; jumpSerial: number; primaryHeld: boolean;
+}
+export type SimulationStanding = import('./minigame-ranking.mjs').MinigameRank;
+export function finishMinigame(state: MinigameSimulation, scoring: 'survival' | 'score'): boolean;
+export interface MinigameSimulation {
+  id: string; durationSec: number; tick: number; elapsed: number; ended: boolean;
+  standings: SimulationStanding[]; players: SimulationPlayer[];
+}
 export const MINIGAME_STEP: number;
-export const MINIGAME_IDS: string[];
+export const LOCAL_MAX_STEPS: number;
+export const SERVER_MAX_STEPS: number;
+export interface SimulationContext {
+  id: string;
+  players: Array<{ id: number; ai?: boolean }>;
+  durationSec: number;
+  seed: number;
+}
+export interface SimulationRules {
+  createMinigame(context: SimulationContext & { random: () => number }): MinigameSimulation;
+  stepMinigame(state: MinigameSimulation, inputs: InputMap, random: () => number, jumpPresses?: ReadonlySet<number>): boolean;
+}
+export function createFixedClock(maxSteps: number): (seconds: number, step: () => boolean) => number;
+export function createMinigameRuntime(context: SimulationContext, rules: SimulationRules, maxSteps?: number): {
+  readonly state: MinigameSimulation;
+  advance(seconds: number, intents: ReadonlyMap<number, WireIntent> | (() => InputMap), presses?: ReadonlySet<number>): number;
+  stop(): void;
+};
 export function seededRandom(seed: number): () => number;
-export function validIntent(value: unknown): value is SimulationIntent;
-export function createMinigame(options: { id: string; players: Array<{ id: number; ai?: boolean }>; durationSec?: number }): MinigameSimulation;
-export function stepMinigame(state: MinigameSimulation, inputs?: ReadonlyMap<number, SimulationIntent>, random?: () => number, jumpPresses?: ReadonlySet<number>): boolean;
+export function validIntent(value: unknown): value is WireIntent;

@@ -1,51 +1,52 @@
 import * as THREE from 'three';
+import { withLoadDeadline } from '../domain/asset-load.mjs';
+import { createFixedClock, LOCAL_MAX_STEPS, MINIGAME_STEP, seededRandom, type MinigameSimulation, type SimulationStanding } from '../domain/minigame-simulation.mjs';
 import { rankMinigame } from '../domain/minigame-ranking.mjs';
 import { createLobbyCharacter, type CharacterRig } from '../game/lobbyCharacter';
 import { getRealisticTextureBank } from '../game/pbrTextures';
 import { sound } from '../game/sound';
 import type { MinigameId, MinigameStanding, PlayerState } from '../game/types';
 import { LocalMinigameInput, type MinigameTouchControl } from './input';
-import { getLoadedMinigame, getMinigameManifest } from './registry';
+import { getLoadedMinigame, getLoadedSimulation, getMinigameManifest } from './registry';
+import { frameReader, simulationDriver } from './kit/simulation';
 import type {
-  MinigameAction, MinigameContext, MinigameIntent, MinigameManifest, MinigamePlayer, MinigameSession,
+  MinigameContext, MinigameIntent, MinigameManifest, MinigamePlayer, MinigamePresentation, MinigameSession, WireIntent,
 } from './sdk';
 
 const DEFAULT_CAMERA = { height: 12.8, depth: 12.2, lookY: 0.4 };
-const ACTIONS: readonly MinigameAction[] = ['primary', 'secondary'];
 
 export interface MinigameStartOptions {
   durationSec?: number;
   seed?: number;
-  authority?: () => import('../domain/minigame-simulation.mjs').MinigameSimulation;
-  sendInput?: (intent: MinigameIntent) => void;
+  authority?: () => MinigameSimulation;
+  networkPhase?: () => import('../domain/network-minigame.mjs').NetworkMinigame['phase'];
+  sendInput?: (intent: WireIntent) => void;
+  onError?: (error: unknown) => void;
 }
 
-function createRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+function release(cleanup: () => void): void {
+  try { cleanup(); } catch (error) { console.error('[minigames] 资源释放出错', error); }
 }
 
-/** 只释放场地内网格自有的几何体和材质；纹理来自共享贴图库，不在此释放。 */
+/** 网格可以复用几何体/材质。共享纹理和角色由各自的资源库管理。 */
 function disposeTree(root: THREE.Object3D): void {
+  const owned = new Set<THREE.BufferGeometry | THREE.Material>();
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh || object instanceof THREE.Line || object instanceof THREE.Points)) return;
-    object.geometry.dispose();
-    for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
+    owned.add(object.geometry);
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) owned.add(material);
   });
+  for (const resource of owned) release(() => resource.dispose());
 }
+
+type Phase = 'idle' | 'loading' | 'intro' | 'playing' | 'ending' | 'result' | 'disposed';
 
 /** 小游戏宿主：编排插件会话的生命周期、输入、计时、名次与资源归属。 */
 export class MinigameHost {
   public readonly group = new THREE.Group();
   public readonly origin = new THREE.Vector3(0, 0, -64);
 
-  private readonly arena = new THREE.Group();
+  private arena = new THREE.Group();
   private readonly actors = new THREE.Group();
   private readonly input = new LocalMinigameInput();
   private readonly rigs = new Map<number, CharacterRig>();
@@ -54,15 +55,19 @@ export class MinigameHost {
   private readonly scores = new Map<number, number>();
   private readonly intents = new Map<number, MinigameIntent>();
   private manifest: MinigameManifest | null = null;
-  private session: MinigameSession | null = null;
+  private session: MinigameSession | MinigamePresentation | null = null;
   private players: MinigamePlayer[] = [];
-  private generation = 0;
-  private running = false;
+  private phase: Phase = 'idle';
+  private scope: AbortController | null = null;
+  private readonly cleanups = new Set<() => void>();
+  private driver: ReturnType<typeof simulationDriver> | null = null;
+  private readFrame = frameReader();
+  private legacyClock: ReturnType<typeof createFixedClock> | null = null;
   private finishRequested = false;
-  private simulationStandings: import('../domain/minigame-simulation.mjs').SimulationStanding[] | null = null;
+  private simulationStandings: SimulationStanding[] | null = null;
   private elapsed = 0;
   private duration = 16;
-  private networkOptions: MinigameStartOptions = {};
+  private options: MinigameStartOptions = {};
   private inputBudget = 0;
   private onComplete: ((standings: MinigameStanding[]) => void) | null = null;
 
@@ -71,7 +76,7 @@ export class MinigameHost {
   constructor(scene: THREE.Scene) {
     this.group.position.copy(this.origin);
     this.group.visible = false;
-    this.group.add(this.arena, this.actors);
+    this.group.add(this.actors);
     scene.add(this.group);
   }
 
@@ -94,13 +99,22 @@ export class MinigameHost {
 
   public getHumanPosition(): [number, number, number] | null {
     const local = this.players.find((p) => p.control === 'local');
-    const position = local ? this.session?.getPlayerPosition?.(local.id) : null;
-    return position ? [position[0], position[1], position[2]] : null;
+    try {
+      const position = local ? this.session?.getPlayerPosition?.(local.id) : null;
+      return position ? [position[0], position[1], position[2]] : null;
+    } catch (error) {
+      this.fail(error);
+      return null;
+    }
   }
 
   public getCameraPose(aspect: number): { pos: THREE.Vector3; lookAt: THREE.Vector3 } {
-    const custom = this.session?.getCameraPose?.(aspect);
-    if (custom) return { pos: custom.position.clone().add(this.origin), lookAt: custom.lookAt.clone().add(this.origin) };
+    try {
+      const custom = this.session?.getCameraPose?.(aspect);
+      if (custom) return { pos: custom.position.clone().add(this.origin), lookAt: custom.lookAt.clone().add(this.origin) };
+    } catch (error) {
+      this.fail(error);
+    }
     const cam = this.manifest?.camera ?? DEFAULT_CAMERA;
     const lookAt = this.origin.clone().add(new THREE.Vector3(0, cam.lookY, 0));
     const fit = Math.max(1, 0.98 / aspect);
@@ -108,8 +122,16 @@ export class MinigameHost {
     return { pos, lookAt };
   }
 
-  public setTouchControl(control: MinigameTouchControl, held: boolean): void {
-    this.input.setTouchControl(control, held);
+  public setTouchControl(control: MinigameTouchControl, held: boolean, cancelled = false): void {
+    this.input.setTouchControl(control, held, cancelled);
+  }
+
+  public setTouchMove(x: number, z: number): void {
+    this.input.setTouchMove(x, z);
+  }
+
+  public setAim(x: number, z: number): void {
+    this.input.setAim(x, z);
   }
 
   public start(
@@ -118,143 +140,224 @@ export class MinigameHost {
     onComplete: (standings: MinigameStanding[]) => void,
     options: MinigameStartOptions = {},
   ): void {
-    this.clearArena();
-    this.networkOptions = options;
-    this.inputBudget = 0;
+    if (this.phase === 'disposed') throw new Error('小游戏宿主已释放');
+    this.stopAndHide();
     const manifest = getMinigameManifest(id);
-    if (!manifest) throw new Error(`未注册的小游戏：${id}`);
+    const factory = getLoadedMinigame(id);
+    if (!manifest || !factory) throw new Error(`小游戏未注册或尚未预载：${id}`);
+    this.phase = 'loading';
+    this.scope = new AbortController();
+    this.options = options;
     this.manifest = manifest;
     this.duration = options.durationSec ?? manifest.durationSec;
     this.elapsed = 0;
-    this.running = true;
-    this.finishRequested = false;
-    this.simulationStandings = null;
-    this.onComplete = onComplete;
+    this.onComplete = options.authority ? null : onComplete;
     this.group.visible = true;
+    this.arena = new THREE.Group();
+    this.group.add(this.arena);
     this.players = players.map((p, slot) => ({ id: p.id, name: p.name, control: p.isHuman ? 'local' : options.authority ? 'remote' : 'ai', color: p.colorNum, slot }));
     for (const p of players) this.playerStates.set(p.id, p);
-    this.input.setActive(true, ACTIONS.filter((action) => manifest.actions?.[action]));
-
-    const factory = getLoadedMinigame(id);
+    const seed = options.seed ?? (Math.random() * 2 ** 32) >>> 0;
     try {
-      if (!factory) throw new Error('会话代码尚未预载');
-      this.session = factory(this.createContext(options.seed ?? (Math.random() * 2 ** 32) >>> 0));
+      this.session = factory(this.createContext(seed, this.scope.signal));
+      if ('present' in this.session && typeof this.session.present === 'function') {
+        this.driver = simulationDriver({
+          players: this.players, durationSec: this.duration, seed, authority: options.authority,
+          finish: standings => this.requestFinish(standings),
+        }, id, getLoadedSimulation(id));
+      } else if ('update' in this.session && typeof this.session.update === 'function') {
+        this.legacyClock = createFixedClock(LOCAL_MAX_STEPS);
+      } else {
+        throw new Error('小游戏缺少表现或旧会话入口');
+      }
     } catch (error) {
-      console.error(`[minigames] ${id} 启动失败，本局直接结算`, error);
-      this.session = null;
+      this.stopAndHide();
+      throw error;
     }
   }
 
-  private createContext(seed: number): MinigameContext {
-    const token = this.generation;
-    const live = () => token === this.generation && this.running;
-    const known = (id: number) => this.playerStates.has(id);
+  public async ready(): Promise<void> {
+    const scope = this.scope;
+    if (!scope || !this.session) throw new Error('小游戏会话未启动');
+    if (this.phase !== 'loading') return;
+    try {
+      await withLoadDeadline(Promise.all([...this.rigs.values()].map(rig => rig.ready)), scope);
+      scope.signal.throwIfAborted();
+      if (this.phase === 'loading') this.phase = 'intro';
+    } catch (error) {
+      if (scope === this.scope) this.stopAndHide();
+      throw error;
+    }
+  }
+
+  public beginPlay(): boolean {
+    if (this.phase !== 'intro' || !this.manifest) return false;
+    this.phase = 'playing';
+    this.input.setActive(true, this.manifest);
+    return true;
+  }
+
+  private createContext(seed: number, signal: AbortSignal): MinigameContext {
+    const live = () => !signal.aborted && this.phase !== 'result';
+    const writable = () => live() && !this.options.authority && !!this.legacyClock && this.phase === 'playing' && !this.finishRequested;
     return {
       root: this.arena,
       players: this.players,
       textures: getRealisticTextureBank(),
       durationSec: this.duration,
-      authority: this.networkOptions.authority,
-      elapsed: () => this.elapsed,
-      random: createRandom(seed),
-      sfx: (name) => { if (live()) sound[name](); },
-      spawnCharacter: (id) => {
+      networked: !!this.options.authority,
+      authority: this.options.authority,
+      signal,
+      onDispose: cleanup => { if (signal.aborted) release(cleanup); else this.cleanups.add(cleanup); },
+      elapsed: () => signal.aborted ? 0 : this.elapsed,
+      random: seededRandom(seed ^ 0x9e3779b9),
+      sfx: name => { if (live()) sound[name](); },
+      spawnCharacter: id => {
         const player = this.playerStates.get(id);
-        if (token !== this.generation || !player) throw new Error(`无效的角色请求：${id}`);
+        if (!live() || !player) throw new Error(`无效的角色请求：${id}`);
         const previous = this.rigs.get(id);
         previous?.root.removeFromParent();
         previous?.dispose();
         const rig = createLobbyCharacter(player.colorNum, player.partyLook);
+        // 即使工厂随后抛错，也不会留下无人接收的 Promise 拒绝；ready 仍等待原 Promise。
+        void rig.ready.catch(() => {});
+        this.rigs.set(id, rig);
         rig.setHighlight(player.isHuman);
         this.actors.add(rig.root);
-        this.rigs.set(id, rig);
         return rig;
       },
-      disposeObject: (object) => {
+      disposeObject: object => {
+        if (signal.aborted) return;
         object.removeFromParent();
         disposeTree(object);
       },
-      eliminate: (id) => {
-        if (live() && known(id) && !this.eliminatedAt.has(id)) this.eliminatedAt.set(id, this.elapsed);
+      eliminate: id => {
+        if (writable() && this.playerStates.has(id) && !this.eliminatedAt.has(id)) this.eliminatedAt.set(id, this.elapsed);
       },
-      isEliminated: (id) => this.eliminatedAt.has(id),
+      isEliminated: id => !signal.aborted && this.eliminatedAt.has(id),
       setScore: (id, score) => {
-        if (live() && known(id) && Number.isFinite(score)) this.scores.set(id, score);
+        if (writable() && this.playerStates.has(id) && Number.isFinite(score)) this.scores.set(id, score);
       },
-      finish: (standings) => { if (live()) { this.finishRequested = true; this.simulationStandings = standings ?? null; } },
+      finish: standings => { if (writable()) this.requestFinish(standings); },
     };
   }
 
-  public update(dt: number, totalTime: number): void {
-    if (!this.running || !this.manifest) return;
-    const step = Math.min(dt, 0.05);
-    if (this.networkOptions.authority) {
-      const state = this.networkOptions.authority();
-      this.elapsed = state.elapsed;
-      this.eliminatedAt.clear();
-      for (const p of state.players) if (!p.alive) this.eliminatedAt.set(p.id, p.eliminatedAt);
-      this.inputBudget += step;
-      if (this.inputBudget >= 0.1) {
-        this.inputBudget %= 0.1;
-        this.networkOptions.sendInput?.(this.input.read(true));
-      }
-      this.session?.update(step, totalTime, new Map());
-      return;
-    }
-    this.elapsed += step;
-    if (this.session && !this.finishRequested) {
-      this.intents.clear();
-      const local = this.input.read(this.manifest.id === 'cannon_circle' || this.manifest.id === 'breaking_blocks');
-      for (const p of this.players) if (p.control === 'local') this.intents.set(p.id, local);
-      try {
-        this.session.update(step, totalTime, this.intents);
-      } catch (error) {
-        console.error(`[minigames] ${this.manifest.id} 运行出错，提前结算`, error);
-        this.finishRequested = true;
-      }
-    }
-    const lastStanding = this.getAliveCount() <= (this.manifest.scoring === 'survival' ? 1 : 0);
-    const sharedSimulation = this.manifest.id === 'cannon_circle' || this.manifest.id === 'breaking_blocks';
-    if (!this.session || this.finishRequested || (!sharedSimulation && (lastStanding || this.elapsed >= this.duration))) this.finish();
+  private requestFinish(standings?: SimulationStanding[]): void {
+    if (this.phase !== 'playing' || this.options.authority || this.finishRequested) return;
+    this.finishRequested = true;
+    this.simulationStandings = standings ?? null;
   }
 
+  public update(dt: number, totalTime: number): void {
+    if (!this.session || !this.manifest || this.phase === 'loading') return;
+    const scope = this.scope;
+    const step = Number.isFinite(dt) ? Math.max(0, Math.min(dt, LOCAL_MAX_STEPS * MINIGAME_STEP)) : 0;
+    try {
+      this.intents.clear();
+      if (this.options.authority) {
+        const phase = this.options.networkPhase?.() ?? 'playing';
+        if (phase === 'playing') {
+          if (this.phase === 'intro') this.beginPlay();
+          this.inputBudget += step;
+          if (this.inputBudget >= 0.1) {
+            this.inputBudget %= 0.1;
+            this.options.sendInput?.(this.input.readNetwork());
+          }
+        } else if (phase === 'result' && this.phase !== 'result') {
+          this.phase = 'result';
+          this.input.setActive(false);
+        }
+      } else if (this.phase !== 'playing' || step === 0) return;
+
+      if ('present' in this.session && this.driver) {
+        const state = this.driver(step, this.sampleInput);
+        this.elapsed = state.elapsed;
+        this.eliminatedAt.clear();
+        for (const p of state.players) {
+          if (!p.alive) this.eliminatedAt.set(p.id, p.eliminatedAt);
+          if (p.score !== undefined) this.scores.set(p.id, p.score);
+        }
+        // Deliver the final frame before committing results. A failed presentation cancels the match.
+        if (this.finishRequested) this.phase = 'ending';
+        this.session.present(step, totalTime, this.readFrame(state));
+      } else if ('update' in this.session && this.legacyClock) {
+        const session = this.session;
+        if (this.options.authority) {
+          this.elapsed = this.options.authority().elapsed;
+          session.update(step, totalTime, this.intents);
+          return;
+        }
+        this.legacyClock(step, () => {
+          if (!this.finishRequested) {
+            this.elapsed += MINIGAME_STEP;
+            session.update(MINIGAME_STEP, totalTime, this.sampleInput());
+            if (this.elapsed + 1e-9 >= this.duration || (this.manifest?.scoring === 'survival' && this.getAliveCount() <= 1)) this.requestFinish();
+          }
+          return this.scope === scope && !this.finishRequested;
+        });
+      }
+    } catch (error) {
+      if (this.scope === scope) this.fail(error);
+      return;
+    }
+    if (this.scope === scope && this.finishRequested) this.finish();
+  }
+
+  private fail(error: unknown): void {
+    const onError = this.phase === 'result' ? undefined : this.options.onError;
+    this.stopAndHide();
+    if (onError) onError(error);
+    else console.error('[minigames] 运行失败，场景已释放', error);
+  }
+
+  private readonly sampleInput = () => {
+    const local = this.input.read();
+    for (const p of this.players) if (p.control === 'local') this.intents.set(p.id, local);
+    return this.intents;
+  };
+
   private finish(): void {
-    if (!this.running || !this.manifest) return;
-    this.running = false;
+    if (!this.onComplete || !this.manifest || this.options.authority) return;
+    const complete = this.onComplete;
+    this.onComplete = null;
+    this.phase = 'result';
     this.input.setActive(false);
     const ranks = this.simulationStandings ?? rankMinigame(
-      this.players.map((p) => ({ playerId: p.id, eliminatedAt: this.eliminatedAt.get(p.id) ?? -1, score: this.scores.get(p.id) })),
+      this.players.map(p => ({ playerId: p.id, eliminatedAt: this.eliminatedAt.get(p.id) ?? -1, score: this.scores.get(p.id) })),
       this.manifest.scoring,
       this.elapsed,
     );
-    this.onComplete?.(ranks.map((r) => ({ ...r, keysAwarded: 0, itemAwarded: null })));
-  }
-
-  public async ready(): Promise<void> {
-    if (!this.session) throw new Error('小游戏会话加载失败');
-    await Promise.all([...this.rigs.values()].map(rig => rig.ready));
+    complete(ranks.map(r => ({ ...r, keysAwarded: 0, itemAwarded: null })));
   }
 
   public stopAndHide(): void {
-    this.running = false;
+    if (!this.scope) return;
+    const scope = this.scope;
+    this.scope = null;
+    this.phase = 'idle';
     this.group.visible = false;
-    this.clearArena();
-  }
-
-  private clearArena(): void {
-    this.generation += 1;
+    this.onComplete = null;
+    this.options = {};
     this.input.setActive(false);
-    try {
-      this.session?.dispose?.();
-    } catch (error) {
-      console.error('[minigames] 会话释放出错', error);
-    }
+    this.inputBudget = 0;
+    this.finishRequested = false;
+    this.simulationStandings = null;
+    this.driver = null;
+    this.legacyClock = null;
+    this.readFrame = frameReader();
+    this.manifest = null;
+    scope.abort();
+    for (const cleanup of this.cleanups) release(cleanup);
+    this.cleanups.clear();
+    release(() => this.session?.dispose?.());
     this.session = null;
-    for (const rig of this.rigs.values()) rig.dispose();
+    for (const rig of this.rigs.values()) release(() => rig.dispose());
     this.rigs.clear();
     disposeTree(this.arena);
     this.arena.clear();
+    this.arena.removeFromParent();
     this.actors.clear();
+    this.intents.clear();
     this.playerStates.clear();
     this.eliminatedAt.clear();
     this.scores.clear();
@@ -263,9 +366,8 @@ export class MinigameHost {
 
   public dispose(): void {
     this.stopAndHide();
+    this.phase = 'disposed';
     this.input.dispose();
-    this.manifest = null;
-    this.onComplete = null;
     this.group.removeFromParent();
   }
 }

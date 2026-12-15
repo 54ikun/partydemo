@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMinigame, MINIGAME_STEP, stepMinigame } from '../src/domain/minigame-simulation.mjs';
+import { MINIGAME_STEP } from '../src/domain/minigame-simulation.mjs';
 
 // Compare every single-jump sample against the closed form for the PC mover
 // (gravity before input, then CharacterController.Move), on an unobstructed floor.
 for (const [id, speed, gravity, maxJumps] of [['cannon_circle', 26, 90, 2], ['breaking_blocks', 13, 35, 1]]) {
+  const { createMinigame, stepMinigame } = await import(`../src/minigames/plugins/${id}/simulation.mjs`);
   function fixture() {
     const state = createMinigame({ id, players: [{ id: 0 }, { id: 1 }] });
     state.waveTimer = 100;

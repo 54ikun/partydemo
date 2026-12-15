@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from 'vite';
+import { minigameCatalogPlugin } from './tools/minigame-catalog.mjs';
 
 /**
  * Enable msgpackr's official CSP no-eval path inside @colyseus/msgpackr
@@ -28,7 +29,7 @@ function colyseusCspSafePlugin(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [colyseusCspSafePlugin()],
+  plugins: [colyseusCspSafePlugin(), minigameCatalogPlugin()],
   server: {
     host: '127.0.0.1', port: 5174, strictPort: true,
     proxy: {

@@ -1,5 +1,6 @@
 import rawGameConfig from '../../configs/game.json';
 import { ITEM_RULES, NORMAL_ITEMS, SUPER_ITEMS } from '../domain/board-items.mjs';
+import { MINIGAME_ITEM_MIN_RANK } from '../domain/minigame-rewards.mjs';
 import type { ItemDefinition, ItemId, MatchPreset } from './types';
 
 export interface GameRulesConfig {
@@ -97,15 +98,15 @@ export const CHARACTER_ROSTER: CharacterRosterEntry[] = [
 export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
   key_magnet: {
     id: 'key_magnet', name: '磁力夹', shortDesc: '吸走对手最多 8 把钥匙，可被仙人掌抵挡',
-    icon: '磁', accentColor: '#ef3247', isSuper: false, targeting: 'select_enemy', allowsRollAfterUse: true, minigameMinRank: 2,
+    icon: '磁', accentColor: '#ef3247', isSuper: false, targeting: 'select_enemy', allowsRollAfterUse: true, minigameMinRank: MINIGAME_ITEM_MIN_RANK.key_magnet,
   },
   star_pouch: {
     id: 'star_pouch', name: '星星钱袋', shortDesc: '打开钱袋，获得 12 把钥匙',
-    icon: '星', accentColor: '#ffb329', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: 3,
+    icon: '星', accentColor: '#ffb329', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: MINIGAME_ITEM_MIN_RANK.star_pouch,
   },
   spring_boots: {
     id: 'spring_boots', name: '弹簧靴', shortDesc: '本次掷骰额外前进 3 步',
-    icon: '靴', accentColor: '#43baff', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: 2,
+    icon: '靴', accentColor: '#43baff', isSuper: false, targeting: 'self', allowsRollAfterUse: true, minigameMinRank: MINIGAME_ITEM_MIN_RANK.spring_boots,
   },
   boxing_glove: {
     id: 'boxing_glove',
@@ -116,7 +117,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'select_enemy',
     allowsRollAfterUse: true,
-    minigameMinRank: 2,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.boxing_glove,
   },
   health_kit: {
     id: 'health_kit',
@@ -127,7 +128,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'self',
     allowsRollAfterUse: true,
-    minigameMinRank: 3,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.health_kit,
   },
   wrecking_ball: {
     id: 'wrecking_ball',
@@ -138,7 +139,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'select_enemy',
     allowsRollAfterUse: true,
-    minigameMinRank: 3,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.wrecking_ball,
   },
   rocket_skewer: {
     id: 'rocket_skewer',
@@ -149,7 +150,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'auto_path',
     allowsRollAfterUse: true,
-    minigameMinRank: 1,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.rocket_skewer,
   },
   swap_portal: {
     id: 'swap_portal',
@@ -160,7 +161,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'select_enemy',
     allowsRollAfterUse: false,
-    minigameMinRank: 1,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.swap_portal,
   },
   cactus_disguise: {
     id: 'cactus_disguise',
@@ -171,7 +172,7 @@ export const ITEMS_CATALOG: Record<ItemId, ItemDefinition> = {
     isSuper: false,
     targeting: 'self',
     allowsRollAfterUse: true,
-    minigameMinRank: 2,
+    minigameMinRank: MINIGAME_ITEM_MIN_RANK.cactus_disguise,
   },
   giga_laser: {
     id: 'giga_laser',

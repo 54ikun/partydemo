@@ -1,10 +1,9 @@
 import * as THREE from 'three';
-import { defineSession, type MinigameContext } from '../../sdk';
+import { definePresentation, type MinigamePresentationContext } from '../../sdk';
 import { runnerPosition, spawnRunners } from '../../kit/runner';
 import { runnerPresentation } from '../../kit/runnerPresentation';
-import { simulationDriver } from '../../kit/simulation';
 
-function buildArena(ctx: MinigameContext): THREE.Group[] {
+function buildArena(ctx: MinigamePresentationContext): THREE.Group[] {
   const tex = ctx.textures;
   const stoneMat = new THREE.MeshStandardMaterial({
     map: tex.stoneWall.map,
@@ -83,11 +82,14 @@ function buildArena(ctx: MinigameContext): THREE.Group[] {
   return cannons;
 }
 
-export default defineSession((ctx) => {
+interface CircleArena {
+  balls: Array<{ id: number; x: number; y: number; z: number }>;
+}
+
+export default definePresentation<CircleArena>((ctx) => {
   buildArena(ctx);
   const runners = spawnRunners(ctx);
-  const simulate = simulationDriver(ctx, 'cannon_circle');
-  const presentRunner = runnerPresentation(Boolean(ctx.authority), -13);
+  const presentRunner = runnerPresentation(ctx.networked, -13);
   const balls = new Map<number, THREE.Mesh>();
   const ballGeometry = new THREE.SphereGeometry(0.42, 16, 12);
   const ballMaterial = new THREE.MeshStandardMaterial({
@@ -100,15 +102,15 @@ export default defineSession((ctx) => {
     emissiveIntensity: 0.45,
   });
   return {
-    update(dt, time, intents) {
-      const state = simulate(dt, intents);
+    present(dt, time, { state, events }) {
+      for (const event of events) if (event.type === 'eliminated' && !ctx.networked) ctx.sfx('explosion');
       for (const [id, mesh] of balls) if (!state.balls.some(b => b.id === id)) { mesh.removeFromParent(); balls.delete(id); }
       for (const b of state.balls) {
         let mesh = balls.get(b.id);
         if (!mesh) {
           mesh = new THREE.Mesh(ballGeometry, ballMaterial);
           mesh.castShadow = true; ctx.root.add(mesh); balls.set(b.id, mesh);
-          if (!ctx.authority) ctx.sfx('cannonFire');
+          if (!ctx.networked) ctx.sfx('cannonFire');
         }
         mesh.position.set(b.x, b.y, b.z); mesh.rotation.x += dt * 4;
       }
@@ -121,6 +123,8 @@ export default defineSession((ctx) => {
     },
     getPlayerPosition: (playerId) => runnerPosition(runners, playerId),
     dispose() {
+      for (const mesh of balls.values()) mesh.removeFromParent();
+      balls.clear();
       ballGeometry.dispose();
       ballMaterial.dispose();
     },

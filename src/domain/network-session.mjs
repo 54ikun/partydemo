@@ -114,7 +114,7 @@ export function createNetworkSession({ maps, random = Math.random, now = Date.no
         preparation = { generation: ++generation, map: lobby.rules.map, deadline: now() + loadingMs, board: createBoardTrial({ map: lobby.rules.map, mapData: maps[lobby.rules.map], players, random, now, ...boardRules, ...(type !== 'start_board_trial' ? { mode: 'board_turns', generation, c2: ['start_board_items', 'start_board_minigames', 'start_board_match'].includes(type) } : {}) }), players: Object.fromEntries(players.map(player => [player.sessionId, 'loading'])) };
         if (type === 'start_board_minigames') {
           preparation.board.c3 = true;
-          preparation.board.notice = preparation.board.limits = 'C3棋盘与两款权威小游戏回圈；无最终整局胜负或领奖台，不按大厅轮数终止。';
+          preparation.board.notice = preparation.board.limits = 'C3棋盘与权威小游戏回圈；无最终整局胜负或领奖台，不按大厅轮数终止。';
         }
         if (type === 'start_board_match') {
           Object.assign(preparation.board, { c3: true, c4: true, matchRules: structuredClone(lobby.rules), roster: structuredClone(lobby.players), notice: 'C4完整棋盘比赛', limits: '' });
@@ -150,10 +150,18 @@ export function createNetworkSession({ maps, random = Math.random, now = Date.no
       if (!board || final) return expired;
       const deps = { mapData: maps[board.map], now, random, isOnline: id => lobby.players[id]?.online };
       if (board.c3 && board.phase === 'round_pending') {
-        if (!mini.state) { mini.begin(board, lobby.players); lobby.revision++; return true; }
+        if (!mini.state) {
+          if (!mini.begin(board, lobby.players)) {
+            board = null;
+            notice = '没有适合当前人数的可用联机小游戏或初始化失败，已返回大厅';
+          }
+          lobby.revision++;
+          return true;
+        }
         const changed = mini.tick(board, deps);
         if (changed === 'finished') finishMatch('rounds');
         if (changed === 'cancel') { mini.reset(); board = null; notice = '小游戏加载超时，C3已终止并返回大厅'; }
+        if (changed === 'failed') { board = null; notice = '小游戏运行异常，本局未发奖，已返回大厅'; }
         if (changed) lobby.revision++;
         return !!changed;
       }

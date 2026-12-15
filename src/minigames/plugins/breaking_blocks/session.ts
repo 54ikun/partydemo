@@ -1,12 +1,14 @@
 import * as THREE from 'three';
-import { defineSession } from '../../sdk';
+import { definePresentation } from '../../sdk';
 import { runnerPosition, spawnRunners } from '../../kit/runner';
 import { runnerPresentation } from '../../kit/runnerPresentation';
-import { simulationDriver } from '../../kit/simulation';
 
-export default defineSession((ctx) => {
-  const simulate = simulationDriver(ctx, 'breaking_blocks');
-  const presentRunner = runnerPresentation(Boolean(ctx.authority), -10, .25);
+interface BlockArena {
+  blocks: Array<{ gx: number; gz: number; x: number; z: number; state: 'solid' | 'shaking' | 'fallen'; timer: number }>;
+}
+
+export default definePresentation<BlockArena>((ctx) => {
+  const presentRunner = runnerPresentation(ctx.networked, -10, .25);
   const geometry = new THREE.BoxGeometry(2.08, 0.78, 2.08);
   const blocks = Array.from({ length: 25 }, (_, i) => {
     const mat = new THREE.MeshStandardMaterial({
@@ -20,8 +22,8 @@ export default defineSession((ctx) => {
   });
   const runners = spawnRunners(ctx);
   return {
-    update(dt, time, intents) {
-      const state = simulate(dt, intents);
+    present(dt, time, { state, events }) {
+      for (const event of events) if (event.type === 'eliminated' && !ctx.networked) ctx.sfx('hit');
       state.blocks.forEach((b, i) => {
         const { mesh, mat } = blocks[i];
         mat.color.setHex(b.state === 'shaking' ? 0xc95238 : (b.gx + b.gz) % 2 === 0 ? 0xd0c3a8 : 0xb5a78c);

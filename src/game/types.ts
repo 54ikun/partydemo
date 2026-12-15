@@ -86,7 +86,7 @@ export interface ItemDefinition {
   isSuper: boolean;
   targeting: ItemTargeting;
   allowsRollAfterUse: boolean;
-  minigameMinRank: number; // 1 = 仅第1名可得, 2 = 前2可得, 3 = 前3可得
+  minigameMinRank: number; // 普通道具进入奖励池的起始名次；0 表示不参与
 }
 
 export type ReaperStealMode = 'hp' | 'keys';
@@ -144,6 +144,7 @@ export interface MinigameStanding {
   rank: number;
   survivedSec: number;
   eliminated: boolean;
+  jumps?: number;
   /** 仅 scoring 为 score 的小游戏提供。 */
   score?: number;
   keysAwarded: number;

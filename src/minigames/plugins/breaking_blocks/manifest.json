@@ -1,0 +1,17 @@
+{
+  "id": "breaking_blocks",
+  "version": 1,
+  "name": "碎裂方块",
+  "icon": "🧱",
+  "goal": "注意变红的石板，跳过坠海留下的缺口。",
+  "hint": "WASD/方向键寻找稳固白砖 · Space 跨缝跳跃",
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 14,
+  "enabled": true,
+  "order": 20,
+  "scoring": "survival",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃" },
+  "camera": { "height": 12.8, "depth": 12.2, "lookY": 0.4 }
+}

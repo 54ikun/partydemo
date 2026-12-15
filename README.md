@@ -105,24 +105,43 @@ npm run dev:lan
 
 ### 新增小游戏
 
-新建 `src/minigames/plugins/<id>/`，目录名即 id（小写字母、数字、下划线），放两个文件：
+从[小游戏内核 V2 插件开发指南](docs/minigame-plugin-guide.md)开始。指南以「星光争夺」为例，包含第四款游戏的接入步骤、定向验证命令和阶段 07 验收边界。
 
-- `manifest.ts`：`export default defineManifest({...})`，声明名称、图标、玩法目标、HUD 提示、`scoring`（`survival` 按淘汰先后，`score` 按分数）、时长、人数范围、轮换顺序 `order`、动作按钮 `actions`（如 `{ primary: '跳跃' }`）和默认镜头。只放数据，菜单阶段即被加载。
-- `session.ts`：`export default defineSession((ctx) => ({ update, getPlayerPosition?, getCameraPose?, dispose? }))`。进局时才下载。
+新建 `src/minigames/plugins/<id>/`，目录名即 id（小写字母开头，仅小写字母、数字、下划线，共 2 至 48 位）。Vite 开发、构建与独立服务端启动时使用同一个目录扫描器。新增目录或修改清单后重启开发端和服务端，生产端重新构建；不需要手改白名单。
 
-无需注册，开发服务热更新或重新构建后即进入轮换；`enabled: false` 可暂时下架。约定：
+- `manifest.json`：双端唯一元数据，参考 `cannon_circle/manifest.json`。必填 `id/name/icon/goal/hint`、正整数 `version`、`minPlayers/maxPlayers`（2 至 8）、有限正数 `durationSec`、布尔值 `enabled`、整数 `order`（升序，同值按 ID 排序）、`scoring`（`survival` 或 `score`）、`inputLayout`（`move`、`move_actions` 或 `action`）。有动作的布局须声明 `actions.primary` 或 `actions.secondary` 的显示文本。`camera` 可选。
+- `simulation.mjs`：纯模拟入口，具名导出 `createMinigame`、`stepMinigame`，签名沿用 `src/domain/minigame-simulation.d.mts`；不引用表现层、DOM 或音效。所有共享插件均须提供此入口，没有按 ID 回退的旧模拟。可选 `bot.mjs` 供插件自行导入，不参与清单判定。
+- `session.ts`：`export default definePresentation((ctx) => ({ present(dt, time, frame) { /* ... */ } }))`。表现只读 `frame.state` 和本次新增的 `frame.events`（淘汰、结束），不调用模拟、排名或发奖。镜头、角色位置和释放钩子仍可选。
+
+服务端只检查 `session.ts` 文件存在，不执行它；客户端预载时检查默认导出。仅有旧版 `manifest.ts` 的插件仍可单机使用；同目录存在 JSON 时以 JSON 为准。禁用、缺少必需入口或未通过校验的共享插件不进入轮换。旧版 `defineSession` 仍可用 `update(dt, time, intents)` 和 `ctx.eliminate/setScore/finish`，与新表现入口互斥，不同时推进两套模拟。
 
 - 场景对象加到 `ctx.root`（场地本地坐标），其中网格自带的几何体与材质由宿主在局末释放；临时对象用 `ctx.disposeObject`。共享纹理从 `ctx.textures` 取用，勿释放。角色用 `ctx.spawnCharacter(id)`，由宿主释放。
-- `update(dt, time, intents)` 中，`intents` 只含本机（将来含远端）玩家的移动方向与 `primary` / `secondary` 动作；`control === 'ai'` 的玩家由插件自己决策。键位：WASD/方向键移动，Space 为 primary，F/Shift 为 secondary；触屏按钮依 `actions` 自动生成。
-- 淘汰调 `ctx.eliminate(id)`，计分调 `ctx.setScore(id, n)`，提前结束调 `ctx.finish()`。超时或生存模式只剩一人时宿主自动结算，名次规则在 `src/domain/minigame-ranking.mjs`，奖励仍由棋盘按名次发放。
-- 随机数用 `ctx.random()`（每局种子），音效用 `ctx.sfx(name)`。不要导入 `src/game/` 下的控制器、UI 或 `sound`，否则失去独立性。
-- 插件加载或运行出错时只记录错误并按当前状态结算本局，或移出轮换，不影响整场对局。
+- 模拟初始化和步进使用本局逻辑随机流；`ctx.random()` 仅用于表现，`ctx.sfx(name)` 用于音效。异步工作和监听绑定 `ctx.signal`，定时器等自有资源用 `ctx.onDispose` 注册清理。
+
+#### 现有玩法迁移（阶段 05）
+
+- 加农炮圈、碎裂方块按原顺序轮换，各自的场地、运动参数、判定、AI 和表现均在对应插件目录。共享层负责固定步进、通用运动与结算，不依赖具体插件。
+- 时长以 `manifest.json` 的 `durationSec` 为默认值（加农炮圈、碎裂方块各 14 秒，星光争夺 30 秒）。单机快速模式覆盖为 5.8 秒；联机仅在服务端显式提供 `boardRules.minigame.durationSec` 时覆盖清单值，客户端使用权威快照中的时长。
+- `node --test tests/minigame-migration.test.mjs` 比较迁移前固定种子下的关键帧、名次、奖励和行动顺序。`node tools/smoke-minigame-migration.mjs` 用桌面棋盘和手机横屏模拟检查本机核心流程。
+
+#### 逻辑帧输入（阶段 03）
+
+- `move` 仅移动，`move_actions` 为移动加声明的动作，`action` 只允许一个动作且隐藏摇杆。键盘保留 WASD/方向键、Space（主动作）、F/Shift（副动作）；触屏可拖动摇杆或点按方向，同时按动作键。
+- 本机每个 60 Hz 逻辑帧读取一次 `MinigameIntent`。移动向量 `moveX/moveZ` 在单位圆内；`primary/secondary` 为当前按住状态，`Pressed` 和 `Released` 后缀表示本帧按下、松开。帧间短按两者可同时为真，跳跃读取 `primaryPressed`。AI 使用相同表示。`aimX/aimZ` 是可选的本地瞄准输入，未配置第二个摇杆。
+- 联机客户端仍每 100 ms 只发送原四字段，主动作按一次发送一次脉冲。运行 `node tools/smoke-minigame-input.mjs` 可用本机 Edge 检查桌面与手机横屏模拟，不启动联机比赛。
+
+#### 共享时钟与生命周期（阶段 02）
+
+- 单机由棋盘控制器预载插件、等待宿主角色就绪（最多 90 秒），再启动介绍倒计时（普通 2 秒、快速 0.85 秒）。提前点击开始会等到就绪。联机由服务端维护原有代次和 `loading → intro → playing → result`，介绍含倒计时；客户端只报就绪、提交意图、显示快照。
+- 沿用应用帧循环或服务端调度，不新增循环。每局一个 60 Hz 固定时钟，单次单机最多 3 步、服务端最多 15 步，超出部分丢弃。单机设置暂停、失焦和后台期间不推进，恢复时不补后台时间；联机服务端不停，客户端恢复后读快照。加载超时按实际时间，游玩超时按逻辑帧，最后一步由规则给出结果；超时仍无结果视为异常。
+- 单机由宿主把结束事件与最后一帧交给表现，成功返回后最多一次通知棋盘结算；不另加演出延时。联机结算和结果窗口只归服务端。离开结果、切换或退出时宿主中断本局任务、卸载监听并释放角色和场地。旧代次回调失效。
+- 单机启动或运行失败返回主菜单，保留已有检查点；联机加载失败或服务端模拟异常终止该局并返回大厅，不按半途状态发奖。开局后单个客户端的表现故障不能改变服务端判定。
 
 ## 功能与限制
 
-保留单机大厅、AI、棋盘道具与回合、两种 3D 小游戏、角色外观及动画检视、领奖台和浏览器本机存档。单机与独立联机共用四季星岛。`maxPlayers` 是房间容量，不是开局必须满额：容量选项仍为4–8，默认8；至少2名入座玩家即可单机开局（真人+AI可计，至少1名真人且真人在线），站立成员不计，不额外要求大厅「就绪」。未满员对局仍支持整轮检查点存档/恢复，空席不生成参赛者。
+保留单机大厅、AI、棋盘道具与回合、3D 小游戏、角色外观及动画检视、领奖台和浏览器本机存档。单机与独立联机共用四季星岛。`maxPlayers` 是房间容量，不是开局必须满额：容量选项仍为4–8，默认8；至少2名入座玩家即可单机开局（真人+AI可计，至少1名真人且真人在线），站立成员不计，不额外要求大厅「就绪」。未满员对局仍支持整轮检查点存档/恢复，空席不生成参赛者。
 
-走到岔路时，点击棋盘上的数字标记，也可按对应数字键。金色虚线标出通向宝箱的推荐路线。点击「全局视角」或按 E 切换镜头。手机用单指拖动、双指缩放地图，小游戏使用左下角方向键和右下角跳跃键。电脑可拖动棋盘或用方向键、WASD 平移，滚轮缩放。
+走到岔路时，点击棋盘上的数字标记，也可按对应数字键。金色虚线标出通向宝箱的推荐路线。点击「全局视角」或按 E 切换镜头。手机用单指拖动、双指缩放地图。加农炮圈和碎裂方块使用左下角摇杆和右下角跳跃键，星光争夺只需摇杆。电脑可拖动棋盘或用方向键、WASD 平移，滚轮缩放。
 
 主菜单、棋盘和小游戏均可打开「设置」。画质控制 3D 渲染分辨率及实时阴影，自动模式在触屏设备上使用流畅画质。设置保存在当前浏览器。
 

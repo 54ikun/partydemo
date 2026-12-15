@@ -1,4 +1,4 @@
-import type { MinigameAction, MinigameIntent } from './sdk';
+import type { MinigameAction, MinigameIntent, MinigameManifest, WireIntent } from './sdk';
 
 export type MinigameTouchControl = 'up' | 'left' | 'down' | 'right' | MinigameAction;
 
@@ -20,56 +20,103 @@ function hasControlFocus(target: EventTarget | null): boolean {
   );
 }
 
-/** 本机键盘与触屏按键归并为一名本地玩家的意图。 */
+const actions = ['primary', 'secondary'] as const;
+const buttonState = () => ({ held: false, presses: 0, releases: 0 });
+
+/** Combine sources before detecting edges. Each logical sample consumes at most one tap per action. */
 export class LocalMinigameInput {
   private active = false;
-  private captured = new Set<string>(Object.keys(MOVE_KEYS));
+  private movable = false;
+  private readonly enabled = new Set<MinigameAction>();
   private readonly keysDown = new Set<string>();
   private readonly touchControls = new Set<MinigameTouchControl>();
-  private primaryPresses = 0;
+  private readonly buttons = { primary: buttonState(), secondary: buttonState() };
+  private stickX = 0;
+  private stickZ = 0;
+  private aim: { aimX: number; aimZ: number } | undefined;
 
   private readonly keyDownHandler = (e: KeyboardEvent) => {
     if (!this.active || e.defaultPrevented || hasControlFocus(e.target) || hasControlFocus(document.activeElement)) return;
-    if (!this.captured.has(e.code)) return;
+    const movement = this.movable && Object.hasOwn(MOVE_KEYS, e.code);
+    if (!movement && !actions.some(action => this.enabled.has(action) && ACTION_KEYS[action].includes(e.code))) return;
     e.preventDefault();
-    if (!e.repeat && ACTION_KEYS.primary.includes(e.code) && !this.keysDown.has(e.code)) this.primaryPresses = Math.min(2, this.primaryPresses + 1);
+    if (e.repeat || this.keysDown.has(e.code)) return;
     this.keysDown.add(e.code);
+    this.syncButtons();
   };
   private readonly keyUpHandler = (e: KeyboardEvent) => {
-    this.keysDown.delete(e.code);
+    if (this.keysDown.delete(e.code)) this.syncButtons();
   };
   private readonly focusHandler = (e: FocusEvent) => {
     if (hasControlFocus(e.target)) this.release();
   };
-  public readonly release = () => {
-    this.primaryPresses = 0;
-    this.keysDown.clear();
-    this.touchControls.clear();
-  };
 
-  constructor() {
-    window.addEventListener('keydown', this.keyDownHandler);
-    window.addEventListener('keyup', this.keyUpHandler);
-    window.addEventListener('blur', this.release);
-    window.addEventListener('focusin', this.focusHandler);
+  private syncButtons(cancel?: MinigameAction): void {
+    for (const action of this.enabled) {
+      const held = this.touchControls.has(action) || ACTION_KEYS[action].some(code => this.keysDown.has(code));
+      const button = this.buttons[action];
+      if (held === button.held) continue;
+      button.held = held;
+      if (action === cancel) button.presses = button.releases = 0;
+      else if (held) button.presses++;
+      else button.releases++;
+    }
   }
 
-  /** 进入或离开游玩；只捕获本局声明的动作键，避免误吞其他快捷键。 */
-  public setActive(active: boolean, actions: readonly MinigameAction[] = []): void {
+  public readonly release = () => {
+    this.keysDown.clear();
+    this.touchControls.clear();
+    this.stickX = this.stickZ = 0;
+    this.aim = undefined;
+    for (const action of actions) this.buttons[action] = buttonState();
+  };
+
+  public setActive(active: boolean, manifest?: Pick<MinigameManifest, 'inputLayout' | 'actions'>): void {
+    if (active && !this.active) {
+      window.addEventListener('keydown', this.keyDownHandler);
+      window.addEventListener('keyup', this.keyUpHandler);
+      window.addEventListener('blur', this.release);
+      window.addEventListener('focusin', this.focusHandler);
+    } else if (!active && this.active) {
+      window.removeEventListener('keydown', this.keyDownHandler);
+      window.removeEventListener('keyup', this.keyUpHandler);
+      window.removeEventListener('blur', this.release);
+      window.removeEventListener('focusin', this.focusHandler);
+    }
     this.active = active;
-    this.captured = new Set([...Object.keys(MOVE_KEYS), ...actions.flatMap((action) => ACTION_KEYS[action])]);
+    this.movable = active && manifest?.inputLayout !== 'action';
+    this.enabled.clear();
+    if (active && manifest?.inputLayout !== 'move') {
+      for (const action of actions) if (manifest?.actions?.[action]) this.enabled.add(action);
+    }
     this.release();
   }
 
-  public setTouchControl(control: MinigameTouchControl, held: boolean): void {
-    if (control === 'primary' && held && this.active && !this.touchControls.has(control)) this.primaryPresses = Math.min(2, this.primaryPresses + 1);
-    if (held && this.active) this.touchControls.add(control);
-    else this.touchControls.delete(control);
+  public setTouchMove(x: number, z: number): void {
+    if (!this.movable || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    this.stickX = x;
+    this.stickZ = z;
   }
 
-  public read(jumpOnPress = false): MinigameIntent {
-    let x = 0;
-    let z = 0;
+  /** Reserved for a future aim source; a neutral vector removes the optional aim. */
+  public setAim(x: number, z: number): void {
+    const length = Math.hypot(x, z);
+    this.aim = this.active && Number.isFinite(length) && length > 0
+      ? { aimX: x / Math.max(1, length), aimZ: z / Math.max(1, length) } : undefined;
+  }
+
+  public setTouchControl(control: MinigameTouchControl, held: boolean, cancelled = false): void {
+    if (!this.active) return;
+    if (control === 'primary' || control === 'secondary') {
+      if (!this.enabled.has(control)) return;
+    } else if (!this.movable) return;
+    if (held) this.touchControls.add(control);
+    else this.touchControls.delete(control);
+    this.syncButtons(cancelled && (control === 'primary' || control === 'secondary') ? control : undefined);
+  }
+
+  public read(): MinigameIntent {
+    let x = 0, z = 0;
     for (const code of this.keysDown) {
       const move = MOVE_KEYS[code];
       if (move) { x += move[0]; z += move[1]; }
@@ -78,21 +125,31 @@ export class LocalMinigameInput {
       const move = TOUCH_MOVES[control];
       if (move) { x += move[0]; z += move[1]; }
     }
-    x = Math.sign(x);
-    z = Math.sign(z);
-    const len = Math.hypot(x, z) || 1;
-    const held = (action: MinigameAction) =>
-      this.touchControls.has(action) || ACTION_KEYS[action].some((code) => this.keysDown.has(code));
-    const primary = jumpOnPress ? this.primaryPresses > 0 : held('primary');
-    if (jumpOnPress && primary) this.primaryPresses--;
-    return { moveX: x / len, moveZ: z / len, primary, secondary: held('secondary') };
+    x = Math.sign(x) + this.stickX;
+    z = Math.sign(z) + this.stickZ;
+    const len = Math.max(1, Math.hypot(x, z));
+    const { primary, secondary } = this.buttons;
+    const intent = {
+      moveX: x / len, moveZ: z / len,
+      ...this.aim,
+      primary: primary.held, secondary: secondary.held,
+      primaryPressed: primary.presses > 0, primaryReleased: primary.releases > 0,
+      secondaryPressed: secondary.presses > 0, secondaryReleased: secondary.releases > 0,
+    };
+    for (const button of [primary, secondary]) {
+      if (button.presses) button.presses--;
+      if (button.releases) button.releases--;
+    }
+    return intent;
+  }
+
+  /** 旧协议只传四个字段；主动作每次按下只发一个脉冲。 */
+  public readNetwork(): WireIntent {
+    const frame = this.read();
+    return { moveX: frame.moveX, moveZ: frame.moveZ, primary: frame.primaryPressed, secondary: frame.secondary || frame.secondaryPressed };
   }
 
   public dispose(): void {
-    window.removeEventListener('keydown', this.keyDownHandler);
-    window.removeEventListener('keyup', this.keyUpHandler);
-    window.removeEventListener('blur', this.release);
-    window.removeEventListener('focusin', this.focusHandler);
-    this.release();
+    this.setActive(false);
   }
 }

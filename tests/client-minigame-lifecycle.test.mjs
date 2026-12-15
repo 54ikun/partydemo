@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as manifestRules from '../src/domain/minigame-manifest.mjs';
+import { createMinigameSettlement } from '../src/domain/minigame-rewards.mjs';
 
 const deferred = () => {
   let resolve, reject;
@@ -70,6 +72,35 @@ test('当前小游戏成功发送 ready，当前失败发送 load_failed', async
   }
 });
 
+test('阶段02 单机提前开始等待 ready，加载期间退出不能重启，旧完成回调不发奖', async () => {
+  for (const exit of [false, true]) {
+    const { controller, starts, ready } = setup({
+      createMinigameSettlement,
+      listMinigames: () => [{ id: 'breaking_blocks', scoring: 'survival' }], sound: { chestFanfare() {} },
+    });
+    let loaded = false, rewards = 0;
+    Object.assign(controller, {
+      authoritativeBoard: null, preset: { id: 'quick' }, localMinigameGeneration: 0, nextMinigameIdx: 0,
+      players: [0, 1].map(id => ({ id, keys: 0, items: [] })),
+      handleMinigameComplete() { rewards++; },
+    });
+    controller.minigameEngine.beginPlay = () => loaded;
+    const intro = controller.enterMinigameIntro();
+    controller.beginMinigamePlay();
+    assert.equal(controller.phase, 'minigame_intro');
+    if (exit) { controller.matchRequest++; controller.phase = 'title'; }
+    loaded = true;
+    ready.resolve(); await intro;
+    assert.equal(controller.phase, exit ? 'title' : 'minigame_play');
+    assert.equal(controller.activeTask, null);
+    const standings = [0, 1].map(playerId => ({ playerId, rank: 1, survivedSec: 1, eliminated: false }));
+    starts[0][2](standings);
+    starts[0][2](standings);
+    assert.equal(rewards, exit ? 0 : 1);
+    assert.equal(controller.players[0].keys, exit ? 0 : 15);
+  }
+});
+
 test('权威道具同 serial 重投影只反馈一次，新 serial 再反馈且不改权威数据', () => {
   const { controller } = setup({ITEMS_CATALOG:{health_kit:{name:'急救包'}}});
   const player = { id: 0, nodeId: 0, items: [] };
@@ -109,10 +140,11 @@ test('插件首次加载失败仅移出轮换，按权威 id 重试成功后恢�
     .replace(/import\.meta\.glob[^;]+;/g, '{};');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     exports, console: { error() {} },
+    require: id => id === 'virtual:minigame-catalog' ? { default: [], legacyFolders: [] } : manifestRules,
   });
   let calls = 0;
   const factory = () => ({});
-  exports.registerMinigame({ id: 'retry_game', durationSec: 16 }, async () => {
+  exports.registerMinigame({ id: 'retry_game', durationSec: 16, scoring:'score', name:'重试', icon:'R', goal:'得分', hint:'移动' }, async () => {
     if (++calls === 1) throw new Error('网络失败');
     return factory;
   });

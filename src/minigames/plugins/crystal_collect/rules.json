@@ -1,0 +1,17 @@
+{
+  "arenaRadius": 6.75,
+  "playRadius": 6.05,
+  "speed": 6.6,
+  "acceleration": 56,
+  "botSpeed": 4.15,
+  "pickupRadius": 0.74,
+  "spawnPadding": 1.48,
+  "baseStars": 7,
+  "respawnTicks": 39,
+  "feedbackTicks": 40,
+  "kinds": [
+    { "points": 1, "weight": 65, "color": "#25cfff", "size": 0.37 },
+    { "points": 3, "weight": 26, "color": "#ed7aff", "size": 0.43 },
+    { "points": 5, "weight": 9, "color": "#ffbf16", "size": 0.51 }
+  ]
+}
