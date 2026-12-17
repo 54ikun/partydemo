@@ -1,7 +1,12 @@
 import type { MinigameHost } from './host';
 import type { MinigameAction, MinigameManifest } from './sdk';
+import { ChevronsDown, ChevronsUp, createElement } from 'lucide';
 
 type Target = Pick<MinigameHost, 'setTouchMove' | 'setTouchControl'>;
+
+export function leftAction(m: MinigameManifest): MinigameAction | null {
+  return m.inputLayout === 'action' && m.actions?.primary && m.actions.secondary ? m.leftAction ?? 'primary' : null;
+}
 
 /** Touch controls live outside the scaled stage, so pointer and pad coordinates are both CSS pixels. */
 export class MinigameTouch {
@@ -100,9 +105,15 @@ export class MinigameTouch {
     this.manifest = manifest;
     this.host = host;
     this.stick.hidden = manifest.inputLayout === 'action';
+    const left = leftAction(manifest);
+    this.root.classList.toggle('split', !!left);
     for (const action of ['primary', 'secondary'] as const) {
       const label = manifest.actions?.[action];
+      this.buttons[action].dataset.side = action === left ? 'left' : 'right';
       this.buttons[action].textContent = label ?? '';
+      if (left && (label === '跳跃' || label === '蹲下')) {
+        this.buttons[action].prepend(createElement(label === '跳跃' ? ChevronsUp : ChevronsDown, { 'aria-hidden':'true' }));
+      }
       this.buttons[action].hidden = manifest.inputLayout === 'move' || !label;
     }
     this.root.hidden = false;

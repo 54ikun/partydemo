@@ -136,15 +136,14 @@ test('真实单机stepAlongEdge仍使用原移动任务及到达屏障', () => {
   const calls = [];
   Object.assign(c, { authoritativeBoard: null, turnStep: 'action_choice', remainingSteps: 1,
     boardWalkSpeed: 0, boardLocomotion: 'idle', boardWalkEntry: null,
-    localSession: { continue() { calls.push('continue'); } },
-    projectLocalSession() { calls.push('project'); }, checkPassWeaponCache() { calls.push('collect'); },
-    syncLocalSession() { calls.push('sync'); }, consumeLocalTurn() { calls.push('consume'); } });
+    localSession: { state: { phase: 'landing_pending', remainingSteps: 0 }, continue() { calls.push('continue'); } },
+    checkPassWeaponCache() { calls.push('collect'); }, consumeLocalTurn() { calls.push('consume'); } });
   c.stepAlongEdge(env.player, { to: 1, moveType: 'walk' });
   c.activeTask(0.05); assert.ok(env.rig.root.position.x > 0 && env.rig.root.position.x < 2);
   assert.equal(env.player.nodeId, 0); assert.equal(c.boardLocomotion, 'walk');
   for (let i = 0; i < 200 && c.activeTask; i++) c.activeTask(0.05);
   assert.equal(env.player.nodeId, 1);
-  assert.deepEqual(calls, ['project', 'collect', 'sync', 'continue', 'consume']);
+  assert.deepEqual(calls, ['collect', 'continue', 'consume']);
 });
 
 test('小游戏update及释放清除旧步行，不跨场景拖动模型', () => {

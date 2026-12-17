@@ -1,0 +1,23 @@
+{
+  "id": "spike_jump",
+  "name": "跳跃尖刺",
+  "icon": "▲",
+  "goal": "躲开尖刺，成为最后一个幸存者。",
+  "hint": "银色低滚筒要跳，金色高滚筒要蹲。",
+  "actionHints": { "primary": "跳过银色低滚筒", "secondary": "点按躲过金色高滚筒" },
+  "rules": "成功躲过一根得 1 分。被击中不得分，后退一步。掉进岩浆即出局，分数保留。时间到，按得分排名。",
+  "practice": {
+    "goal": "坚持 60 秒，尽量多躲过几根滚筒。",
+    "rules": "每躲过一根得 1 分。被击中不得分，后退一步。掉进岩浆或时间到，练习结束。"
+  },
+  "version": 1,
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 60,
+  "enabled": true,
+  "order": 10,
+  "scoring": "score",
+  "inputLayout": "action",
+  "leftAction": "secondary",
+  "actions": { "primary": "跳跃", "secondary": "蹲下" }
+}

@@ -13,10 +13,15 @@ export function manifestProblem(m) {
   if (!['survival', 'score'].includes(m.scoring)) return 'scoring 无效';
   if (!['move', 'move_actions', 'action'].includes(m.inputLayout)) return 'inputLayout 无效';
   const actions = m.actions ?? {};
-  if (m.inputLayout === 'action' && Object.keys(actions).length !== 1) return 'action 布局只能声明一个动作';
+  if (m.rules !== undefined && !nonempty(m.rules)) return 'rules 必须是非空文本';
+  if (m.practice !== undefined && (!nonempty(m.practice?.goal) || !nonempty(m.practice?.rules))) return 'practice 需要单人目标和规则';
+  if (m.actionHints !== undefined && (!m.actionHints || typeof m.actionHints !== 'object' || Array.isArray(m.actionHints) ||
+      Object.entries(m.actionHints).some(([key, hint]) => !actions[key] || !nonempty(hint)))) return 'actionHints 与 actions 不匹配';
   if (typeof actions !== 'object' || Array.isArray(actions) ||
       Object.entries(actions).some(([k,v]) => !['primary','secondary'].includes(k) || !nonempty(v)) ||
       (m.inputLayout === 'move') !== (Object.keys(actions).length === 0)) return 'actions 与 inputLayout 不匹配';
+  if (m.leftAction !== undefined && (m.inputLayout !== 'action' || !actions.primary || !actions.secondary ||
+      !['primary','secondary'].includes(m.leftAction))) return 'leftAction 必须对应双键布局中的一个动作';
   if (m.camera !== undefined && !['height','depth','lookY'].every(k => Number.isFinite(m.camera?.[k]))) return 'camera 参数无效';
   return null;
 }

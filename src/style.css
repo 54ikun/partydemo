@@ -1577,81 +1577,6 @@ html, body {
   color: var(--ui-parchment-dim);
 }
 
-/* ── Minigame Live HUD & Result Table ── */
-.pp-mg-hud {
-  position: absolute;
-  top: 22px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.pp-mg-pill {
-  background: var(--ui-wood);
-  border: 2px solid var(--ui-brass);
-  border-radius: 999px;
-  padding: 11px 28px;
-  display: flex;
-  gap: 24px;
-  align-items: center;
-  box-shadow: var(--ui-shadow);
-  backdrop-filter: blur(8px);
-}
-
-.pp-mg-name {
-  font-size: 25px;
-  font-weight: 900;
-  color: var(--ui-brass-bright);
-}
-
-.pp-mg-stat {
-  font-size: 23px;
-  font-weight: 800;
-  color: var(--ui-parchment);
-}
-
-.pp-mg-tip {
-  background: var(--ui-wood);
-  border: 1px solid rgba(206, 162, 92, 0.4);
-  border-radius: 999px;
-  padding: 6px 20px;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--ui-parchment);
-}
-
-.pp-result-table {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 22px;
-}
-
-.pp-result-row {
-  display: grid;
-  grid-template-columns: 70px 1fr 110px 110px 180px;
-  align-items: center;
-  background: rgba(42, 34, 28, 0.9);
-  border: 1.5px solid rgba(206, 162, 92, 0.35);
-  border-radius: 10px;
-  padding: 11px 18px;
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--ui-parchment);
-}
-
-.pp-rank-num {
-  color: var(--ui-brass-bright);
-  font-size: 25px;
-}
-
-.pp-result-name {
-  text-align: left;
-}
-
 /* ── Podium & Awards Settlement Overlay ── */
 .pp-podium-overlay {
   position: absolute;
@@ -1877,6 +1802,72 @@ html, body {
 .pl-home .pp-nav-btn.primary{background:linear-gradient(110deg,#a94470,#663c62);border-color:#f8aacf}
 .pl-home .pp-nav-btn.accent{background:linear-gradient(110deg,#254978,#253857);border-color:#7a9ed1}
 .pl-home .pp-menu-top-tools{z-index:2}
+.pl-home .pp-nav-btn.practice {
+  background: linear-gradient(110deg, #18645d, #213f47);
+  border-color: #7ed8bd;
+  color: #a4ffe2;
+}
+.pl-home .practice:hover { filter: brightness(1.12); }
+.pl-home .practice .pp-nav-arrow { color: #b0ffe1; }
+.pl-home svg { width: 1em; height: 1em; vertical-align: middle; flex: none; }
+.pp-practice-head, .pp-practice-head span, .pp-practice-info, .pp-practice-time {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.pp-practice-head h2 { margin: 0; color: #fff6eb; font-size: 36px; }
+.pp-practice-head span, .pp-practice-time { gap: 7px; color: #9ef0d3; font: 700 21px system-ui,sans-serif; white-space: nowrap; }
+.pp-practice-head span { margin-left: auto; }
+.pp-practice-head button, .pp-practice-games button {
+  cursor: pointer;
+  background: #1a2b40;
+  border: 2px solid #98b9c565;
+  border-radius: 8px;
+  padding: 0;
+  color: #fcf8ef;
+}
+.pp-practice-head button { width: 56px; height: 56px; font-size: 30px; }
+.pp-practice-games {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  grid-auto-rows: max-content;
+  gap: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.pp-practice-games button { display: block; overflow: hidden; text-align: left; background: #143d42; border-color: #79c9b1; }
+.pp-practice-games img { display: block; width: 100%; aspect-ratio: 2.4; object-fit: cover; }
+.pp-practice-info { padding: 22px; }
+.pp-practice-info .pp-nav-copy { gap: 6px; overflow-wrap: anywhere; }
+.pp-practice-info .pp-nav-copy b { font-size: 30px; }
+.pp-practice-info .pp-nav-copy small { font-size: 18px; color: #d1e6ec; }
+.pp-practice-info > svg { font-size: 48px; color: #ffda6d; }
+.pp-practice-head button:hover, .pp-practice-games button:hover { filter: brightness(1.13); border-color: #ffda6d; }
+.pl-home button:focus-visible { outline: 4px solid #ffdb77; outline-offset: -5px; }
+.touch-controls .pl-home .pp-menu-shell { width: min(100%, 865px); }
+.touch-controls .pl-home .pp-menu-title { font-size: 62px; }
+.touch-controls .pl-home .pp-nav-btn { min-height: 132px; }
+.touch-controls .pl-home .pp-nav-copy b { font-size: 42px; }
+.touch-controls .pl-home .pp-nav-copy small { font-size: 31px; line-height: 1.22; }
+.touch-controls .pl-home :is(.pp-nav-icon,.pp-nav-arrow) { width: 56px; font-size: 46px; }
+.touch-controls .pl-home .pp-status-chip { font-size: 24px; }
+.touch-controls .pl-home .pp-status-chip.idle { display: none; }
+.touch-controls .pp-practice-head h2 { font-size: 48px; }
+.touch-controls .pp-practice-head button { width: 132px; height: 132px; font-size: 54px; }
+.touch-controls :is(.pp-practice-head span,.pp-practice-time) { font-size: 32px; }
+.touch-controls .pp-practice-info > svg { font-size: 76px; }
+.touch-controls .pl-home .pp-menu-sub { font-size: 30px; }
+@media (orientation: landscape) {
+  .touch-controls .pl-home :is(.pp-menu-footer,.pp-badge) { display: none; }
+}
+@media (orientation: portrait) {
+  .pp-title-overlay.pl-home { padding-inline: 52px; justify-content: center; }
+  .touch-controls .pl-home .pp-menu-shell { max-height: calc(100% - 270px); }
+  .touch-controls .pl-home .pp-nav-btn { min-height: 156px; }
+  .touch-controls .pl-home .pp-menu-title { font-size: 80px; }
+  .touch-controls .pl-home :is(.pp-meta-line,.pp-badge,.pp-menu-tip) { font-size: 28px; }
+}
 .pl-room{box-sizing:border-box;--line:#9cb4d238;--light:#e8effa;--muted:#afbdd6;--dark:#10192bc9;position:relative;width:min(100%,1900px);height:100%;margin:auto;padding:22px 38px 20px;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px;color:var(--light);font-family:system-ui,sans-serif}
 .pl-header{display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);padding:0 0 8px;line-height:1}
 .pl-header h2{font-size:43px;margin:3px 0 0;font-weight:950;letter-spacing:.07em}
@@ -1912,7 +1903,6 @@ html, body {
 .pl-settings{min-height:0;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--dark);padding:14px 16px;display:flex;flex-direction:column;gap:8px}
 .pl-settings h3{font-size:24px;margin:0;color:#fff1f0}.pl-settings p{font-size:15px;line-height:1.4;color:var(--muted);margin:0 0 4px}
 .pl-map{height:clamp(76px,15vh,180px);min-height:76px;overflow:hidden;border-radius:7px;border:1px solid var(--line)}.pl-map svg,.pl-map img{display:block;width:100%;height:100%;object-fit:cover;background:#274c66}.pl-map.wreck svg{filter:hue-rotate(34deg) saturate(.7)}
-.pl-mini-previews{display:grid;grid-template-columns:1fr 1fr;gap:7px}.pl-mini-previews>div{padding:5px;min-height:78px;border-radius:6px;background:linear-gradient(145deg,#69457d,#233654);display:grid;place-items:center}.pl-mini-previews>div:last-child{background:linear-gradient(135deg,#3f736d,#213955)}.pl-mini-previews b{font-size:30px;color:#ffdf9d}
 .pl-fields{display:grid;gap:6px;margin-block:1px 4px}.pl-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,46%);align-items:center;gap:6px;font-size:16px;color:var(--light)}
 .pl-room select,.pl-room input{min-width:0;width:100%;padding:5px 6px;border:1px solid #8196bc57;border-radius:5px;background:#253651;color:#eff6ff;font:inherit}.pl-room select:disabled{opacity:.65}
 .pl-rule-buttons{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px}.pl-rule-buttons button{font-size:15px}
@@ -1926,7 +1916,7 @@ html, body {
 #ui-stage[data-orientation='portrait'] .pl-grid{grid-template-rows:repeat(2,165px)}
 #ui-stage[data-orientation='portrait'] .pl-settings{overflow:visible}
 #ui-stage[data-orientation='portrait'] .pl-room-shell .pl-backdrop{position:fixed}
-.pl-mini-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.pl-card button.pl-raid{font-size:13px;padding:3px 5px;color:#ffc3c5}
+.pl-card button.pl-raid{font-size:13px;padding:3px 5px;color:#ffc3c5}
 
 /* Full-body character views: the portrait area flexes, while card controls stay visible. */
 .pl-figure{position:relative;display:grid;place-items:center;flex:1 1 auto;min-height:0;width:95%;overflow:hidden;isolation:isolate}
@@ -2082,6 +2072,7 @@ html, body {
 .pp-minigame-touch [hidden] { display: none; }
 .pp-minigame-touch button,
 .pp-minigame-stick {
+  cursor: pointer;
   position: absolute;
   box-sizing: border-box;
   padding: 0;
@@ -2148,7 +2139,7 @@ html, body {
   overflow-wrap: anywhere;
   box-shadow: inset 0 -5px #102a32, 0 3px 8px #07182166;
 }
-.pp-minigame-touch > [data-control="primary"]:not([hidden]) + [data-control="secondary"] {
+.pp-minigame-touch:not(.split) > [data-control="primary"]:not([hidden]) + [data-control="secondary"] {
   bottom: calc(max(28px, env(safe-area-inset-bottom)) + 48px);
   right: calc(max(24px, env(safe-area-inset-right)) + 76px);
   width: 64px;
@@ -2160,17 +2151,36 @@ html, body {
   color: #292016;
   box-shadow: inset 0 3px #c18639;
 }
-.pp-mg-settings {
-  position: absolute;
-  left: calc(100% + 12px);
-  white-space: nowrap;
+.pp-minigame-touch.split > button:not([hidden]) {
+  bottom: max(24px, env(safe-area-inset-bottom));
+  right: 18px;
+  width: clamp(72px, 20vmin, 100px);
+  height: auto;
+  aspect-ratio: 1;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #fff1b5;
+  background: #ffbd26f5;
+  color: #361d18;
+  font: 900 16px/1.3 system-ui, sans-serif;
+  box-shadow: inset 0 -5px #cf6d1b, 0 4px 0 #39172e, 0 0 0 3px #281427;
 }
-.touch-controls .pp-mg-hud {
-  width: max-content;
-  max-width: calc(100% - 36px);
-  box-sizing: border-box;
-  flex-direction: row;
+.pp-minigame-touch.split > button[data-side=left]:not([hidden]) {
+  left: 18px;
+  right: auto;
 }
-.touch-controls .pp-mg-pill { gap: 14px; backdrop-filter: none; }
-.touch-controls :is(.pp-mg-name, .pp-mg-stat) { font-size: 29px; white-space: nowrap; }
-.touch-controls .pp-mg-settings { position: static; }
+.pp-minigame-touch.split > button[data-control=primary]:not([hidden]) {
+  border-color: white;
+  background: #c3edfff7;
+  color: #112539;
+  box-shadow: inset 0 -5px #5793b9, 0 4px 0 #26192f, 0 0 0 3px #201426;
+}
+.pp-minigame-touch.split svg { stroke-width: 3.5; pointer-events: none; }
+.pp-minigame-touch.split > button[data-held] { transform: translateY(3px) scale(.92); filter: brightness(1.25); }
+@media (orientation:portrait) {
+  .pp-minigame-touch.split > button:not([hidden]) {
+    bottom: max(110px, 24vmin);
+  }
+}

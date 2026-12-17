@@ -18,6 +18,7 @@ export interface SimulationPlayer {
 export type SimulationStanding = import('./minigame-ranking.mjs').MinigameRank;
 export function finishMinigame(state: MinigameSimulation, scoring: 'survival' | 'score'): boolean;
 export interface MinigameSimulation {
+  practice?: boolean;
   id: string; durationSec: number; tick: number; elapsed: number; ended: boolean;
   standings: SimulationStanding[]; players: SimulationPlayer[];
 }
@@ -25,6 +26,7 @@ export const MINIGAME_STEP: number;
 export const LOCAL_MAX_STEPS: number;
 export const SERVER_MAX_STEPS: number;
 export interface SimulationContext {
+  practice?: boolean;
   id: string;
   players: Array<{ id: number; ai?: boolean }>;
   durationSec: number;

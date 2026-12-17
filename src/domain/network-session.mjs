@@ -2,7 +2,7 @@ import { createLobby, applyLobbyCommand, joinLobby, leaveLobby } from './network
 import { createBoardTrial, applyBoardCommand, advanceBoard } from './network-board.mjs';
 import { resumeTurns } from './board-turns.mjs';
 import { settleMatch } from './board-rewards.mjs';
-import { createMinigameCoordinator } from './network-minigame.mjs';
+import { createMinigameCoordinator, resumeBoardRound } from './network-minigame.mjs';
 
 /** Session orchestration remains transport independent, including its clock and RNG. */
 export function createNetworkSession({ maps, random = Math.random, now = Date.now, recoveryMs = 60_000, loadingMs = 90_000, boardRules = {}, diceRules = { minDice: 2, maxDice: 8 } }) {
@@ -151,9 +151,15 @@ export function createNetworkSession({ maps, random = Math.random, now = Date.no
       const deps = { mapData: maps[board.map], now, random, isOnline: id => lobby.players[id]?.online };
       if (board.c3 && board.phase === 'round_pending') {
         if (!mini.state) {
-          if (!mini.begin(board, lobby.players)) {
+          if (!mini.hasGameFor(board.order.length)) {
+            if (board.c4 && board.round > board.matchRules.rounds) {
+              finishMatch('rounds');
+              return true;
+            }
+            resumeBoardRound(board, deps, now());
+          } else if (!mini.begin(board, lobby.players)) {
             board = null;
-            notice = '没有适合当前人数的可用联机小游戏或初始化失败，已返回大厅';
+            notice = '联机小游戏初始化失败，已返回大厅';
           }
           lobby.revision++;
           return true;

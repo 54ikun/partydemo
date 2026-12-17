@@ -4,6 +4,7 @@ import { ORIGINAL_CHARACTERS } from './assetSlots';
 import { BOARD_MAPS, boardAssetUrl } from './boardMaps';
 import type { OnlinePartySystem, OnlineRoomView } from '../multiplayer/onlinePartySystem';
 import { readCheckpoint, type LobbyMatch, type MatchCheckpoint, type PartySeat } from './lobbyState';
+import { listMinigames } from '../minigames/registry';
 
 export function esc(value: unknown): string {
   return String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -33,6 +34,10 @@ export class PartyLobby {
     if (!this.local.some(p=>p.self)) { const free=Array.from({length:this.rules.maxPlayers},(_,i)=>i).find(i=>!this.local.some(p=>p.slot===i)); if(free!==undefined)this.sit(free); }
     this.status='';this.modal=null;
   }
+  public getLocalProfile() {
+    const { name, look } = this.local.find(seat => seat.self) ?? this.profile;
+    return { name, look: { ...look } };
+  }
   public setLocalModel(model: PartyLook['model'], color: number): void {
     this.profile.look = {...this.profile.look, model, color};
     const self = this.local.find(seat => seat.self);
@@ -53,7 +58,13 @@ export class PartyLobby {
   private get slots():PartySeat[] { return this.room?.players.filter(player=>player.slot>=0) ?? this.local; }
   private get currentRules():PartyRules { return this.room?.rules ?? this.rules; }
   private get host():boolean { return !this.room || this.room.isHost; }
-  private get canStart():boolean { return this.room ? this.canBoardTrial : roomCanStart(this.slots,this.currentRules); }
+  private get canStart():boolean {
+    return this.room ? this.canBoardTrial : roomCanStart(this.slots,this.rules) &&
+      (this.rules.mode === 'board' || listMinigames(this.slots.length).length > 0);
+  }
+  private canResume(save: MatchCheckpoint): boolean {
+    return save.match.rules.mode === 'board' || listMinigames(save.match.seats.length).length > 0;
+  }
   private get canBoardTrial():boolean { return Boolean(this.room?.isHost && this.currentRules.mode === 'board' && roomCanStart(this.slots,this.currentRules) && this.room.phase === 'lobby' && !this.room.preparation && this.room.players.every(p => p.slot >= 0 && !p.bot)); }
   private get canAdd():boolean { return !this.room && this.slots.length < this.currentRules.maxPlayers - (!this.room && !this.local.some(p=>p.self) ? 1 : 0); }
   private sit(slot:number):void {
@@ -123,7 +134,7 @@ export class PartyLobby {
   private changeRules(raw:unknown):void {
     if (!this.host) return;
     const next=normalizeRules(raw);
-    if (this.room) next.mode='board';
+    if (this.room || !listMinigames().length) next.mode='board';
     if(this.slots.some(p=>p.slot>=next.maxPlayers)&&this.room) {this.status='请先清理超出新人数上限的槽位。';return;}
     if(this.room){this.online.sendLobby('lobby_rules',next);return;}
     this.local=this.local.filter(p=>!p.bot||p.slot<next.maxPlayers);
@@ -173,13 +184,21 @@ export class PartyLobby {
     if(action==='rules'&&this.host&&!this.room)this.modal='rules';
     if(action==='set-group'&&this.host&&!this.room){const group=RULE_GROUPS[arg as keyof typeof RULE_GROUPS];if(group)this.changeRules(group);this.modal=null;}
     if(action==='save')this.modal='save';
-    if(action==='resume'&&!this.room){const saved=readCheckpoint();if(saved){this.modal=null;this.local=saved.match.seats.map(p=>({...p,look:{...p.look}}));this.rules={...saved.match.rules};this.launch(saved.match,saved);return;}}
+    if(action==='resume'&&!this.room){
+      const saved=readCheckpoint();
+      if(saved && this.canResume(saved)){
+        this.modal=null;
+        this.local=saved.match.seats.map(p=>({...p,look:{...p.look}}));
+        this.rules={...saved.match.rules};
+        this.launch(saved.match,saved);
+        return;
+      }
+    }
     if(action==='close'){this.modal=null;this.draft=null;}
     if(action==='start'&&this.canStart){if(this.room)this.online.sendLobby('start_board_match',{});else{this.launch({rules:{...this.rules},seats:structuredClone(this.local)});return;}}
     if(action==='chat'&&this.room)this.chatOpen=!this.chatOpen;
     if(action==='send'&&this.room&&this.chatDraft.trim()){this.online.sendLobby('lobby_chat',{text:this.chatDraft.trim().slice(0,160)});this.chatDraft='';}
     if(action==='roll')this.online.sendRollDice();
-    if(action==='hit')this.online.sendLobby('mini_hit',arg ? {target:index} : {});
     if(action==='raid'&&this.room?.isMyTurn){const target=this.room.players.find(p=>p.slot===index&&!p.self);if(target)this.online.sendRaidOpponent(target.sessionId);}
     this.redraw();
     if(action==='name')this.root?.querySelector<HTMLInputElement>('#pl-name-input')?.focus();
@@ -203,7 +222,7 @@ export class PartyLobby {
     const range=(min:number,max:number)=>Array.from({length:max-min+1},(_,i)=>[i+min,i+min] as const);
     const cards=slots.map((p,i)=>{
       const closed=i>=rules.maxPlayers;
-      if(!p)return `<article class="pl-card empty ${closed?'closed':''}"><div class="pl-card-index">${String(i+1).padStart(2,'0')}</div><div class="pl-empty-icon" aria-hidden="true">${closed?'—':'+'}</div><strong>空</strong>${!active?this.btn('sit','<kbd>A</kbd> 加入栏位',String(i),closed||this.slots.some(s=>s.self),'pl-card-btn'):''}</article>`;
+      if(!p)return `<article class="pl-card empty ${closed?'closed':''}"><div class="pl-card-index">${String(i+1).padStart(2,'0')}</div><div class="pl-empty-icon" aria-hidden="true">${closed?'—':'+'}</div><strong>空</strong>${!active?this.btn('sit','加入栏位',String(i),closed||this.slots.some(s=>s.self),'pl-card-btn'):''}</article>`;
       const attrs=`class="pl-card occupied ${p.self?'own':''}" style="--seat:${COLORS[p.look.color]}"`;
       const controls=active?(this.room?.players.find(s=>s.slot===i)?.online ? '' : '<small>离线</small>'):p.self?`<div class="pl-card-actions">${this.btn('ready',p.ready?'✓ 已就绪':'就绪',String(i),false,p.ready?'pl-ready':'')}${this.btn('customize','定制',String(i))}${!this.room?this.btn('stand','离开栏位',String(i)):''}</div>${this.btn('name','名称',String(i),false,'pl-name-link')}`:p.bot?`<div class="pl-difficulty">${this.btn('difficulty','‹',`${i}:-1`,!this.host)}<span>${difficulties[p.difficulty]}</span>${this.btn('difficulty','›',`${i}:1`,!this.host)}</div><div class="pl-card-actions">${this.btn('customize','定制',String(i),!this.host)}${this.btn('remove','移除机器人',String(i),!this.host)}</div>`:`<small class="pl-player-status">${!p.online?'离线':p.ready?'✓ 已就绪':'等待就绪'}</small>`;
       const stats=active?this.room?.players.find(s=>s.slot===i):null;
@@ -213,9 +232,13 @@ export class PartyLobby {
     const maps = BOARD_MAPS;
     const map = maps[rules.map];
     const cover = `<img alt="${map.name}棋盘全景" src="${boardAssetUrl(rules.map, 'webp')}">`;
-    const preview=rules.mode==='board'?`<div class="pl-map ${rules.map}">${cover}</div><h3>${map.name}</h3><p>${map.description}</p>`:`<div class="pl-mini-previews"><div><b>◉</b><small>${this.room?'抢先开炮':'加农炮圈'}</small></div><div><b>▦</b><small>${this.room?'抢开宝箱':'碎裂方块'}</small></div></div><h3>仅限迷你游戏</h3><p>跳过图板游戏，直接跳到迷你游戏。</p>`;
-    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',this.room?[['board','图板游戏']]:[['board','图板游戏'],['mini','仅限迷你游戏']],Boolean(this.room)||!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[[rules.map,map.name]],true)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}<label class="pl-field"><span>棋盘移动 1.5×</span><input type="checkbox" data-rule="fastWalk" ${rules.fastWalk?'checked':''} ${!this.host?'disabled':''}></label>`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${!this.room?this.btn('rules','游戏规则组','',!this.host):''}</div>`;
-    const battle=this.room?`<h3>${this.room.phase==='finished'?'对局已结束':this.room.miniPhase?this.room.miniKind==='chest'?'抢开宝箱':'抢先开炮':'联机图板'}</h3><p>${esc(this.room.lastEvent)}</p><p>${this.room.phase==='finished'?`冠军：${esc(this.room.winnerName)}`:`第 ${this.room.round} / ${rules.mode==='mini'?rules.minigames:rules.rounds} ${rules.mode==='mini'?'局':'回合'}`}</p>${this.room.phase==='finished'?'':this.room.miniPhase?this.room.miniKind==='chest'?`<div class="pl-mini-grid">${Array.from({length:6},(_,i)=>this.btn('hit',i===this.room!.miniTarget?'✦ 宝箱':'◇ 宝箱',String(i),this.room!.miniPhase!=='fire'||this.room!.miniHit,i===this.room!.miniTarget?'pl-start':'')).join('')}</div>`:this.btn('hit','开炮！','',this.room.miniPhase!=='fire'||this.room.miniHit,'pl-start'):this.btn('roll','掷骰','',!this.room.isMyTurn,'pl-start')}`:'';
+    const hasMinigames = !this.room && listMinigames().length > 0;
+    const miniNotice = !this.room && !hasMinigames ? '<p>暂无可用迷你游戏，可正常游玩图板游戏。</p>' : '';
+    const preview=rules.mode==='board'
+      ?`<div class="pl-map ${rules.map}">${cover}</div><h3>${map.name}</h3><p>${map.description}</p>${miniNotice}`
+      :`<h3>仅限迷你游戏</h3><p>${listMinigames(this.slots.length).map(m=>esc(m.name)).join('、') || '暂无适合当前人数的迷你游戏，请调整席位或切换到图板游戏。'}</p>`;
+    const rulePanel=`${preview}<div class="pl-fields">${this.select('mode','游戏模式',hasMinigames?[['board','图板游戏'],['mini','仅限迷你游戏']]:[['board','图板游戏']],!hasMinigames||!this.host)}${this.select('maxPlayers','房间容量（无需坐满）',range(4,8),!this.host)}${rules.mode==='board'?`${this.select('map','地图',[[rules.map,map.name]],true)}${this.select('rounds','回合计数',range(1,50),!this.host)}${this.select('trophies','获胜所需奖杯数',range(1,20),!this.host)}${this.select('turnSeconds','回合长度',[[0,'无限'],[15,'15 秒'],[20,'20 秒'],[30,'30 秒'],[60,'60 秒'],[90,'90 秒']],!this.host)}<label class="pl-field"><span>棋盘移动 1.5×</span><input type="checkbox" data-rule="fastWalk" ${rules.fastWalk?'checked':''} ${!this.host?'disabled':''}></label>`:this.select('minigames','迷你游戏数',range(1,30),!this.host)}</div><div class="pl-rule-buttons">${this.btn('save','加载存档','',Boolean(this.room))}${!this.room?this.btn('rules','游戏规则组','',!this.host):''}</div>`;
+    const battle=this.room?`<h3>${this.room.phase==='finished'?'对局已结束':'联机图板'}</h3><p>${esc(this.room.lastEvent)}</p><p>${this.room.phase==='finished'?`冠军：${esc(this.room.winnerName)}`:`第 ${this.room.round} / ${rules.rounds} 回合`}</p>${this.room.phase==='finished'?'':this.btn('roll','掷骰','',!this.room.isMyTurn,'pl-start')}`:'';
     const self=this.slots.find(p=>p.self);
     const invite = new URL(location.pathname, location.origin);
     if (this.room) invite.searchParams.set('room', this.room.lobbyRoomId);
@@ -239,7 +262,7 @@ export class PartyLobby {
     const title={customize:'角色定制',name:'名称',rules:'游戏规则组',save:'加载存档'}[this.modal];
     const capeRow = `<div class="pl-cycle"><span>披风</span>${this.btn('cape','‹','cape:-1')}<b>${CAPE_LABEL[d?.look.cape??'none']}</b>${this.btn('cape','下一款披风','cape:1',false,'pl-next-cape')}</div>`;
     const angles = `<div class="pl-angle-buttons" role="group" aria-label="角色视角">${(Object.keys(VIEW_LABEL) as CharacterView[]).map(view=>`<button type="button" data-pl="angle" data-arg="${view}" aria-pressed="${view===this.customView}">${VIEW_LABEL[view]}</button>`).join('')}</div>`;
-    const body=this.modal==='customize'&&d?`<div class="pl-wardrobe-layout"><div class="pl-wardrobe-stage">${this.figure(d.look,this.customView,'pl-wardrobe-model')}${angles}</div><div class="pl-wardrobe-options">${modelRow}${rows}${capeRow}</div></div><div class="pl-dialog-actions">${this.btn('name','名称',String(d.slot))}${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='name'&&d?`<label class="pl-name-field">玩家名称<input id="pl-name-input" maxlength="16" value="${esc(d.name)}"></label><div class="pl-dialog-actions">${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='rules'?`<div class="pl-presets">${this.btn('set-group','标准派对 · 25 回合','standard')}${this.btn('set-group','极速派对 · 1 回合','quick')}${this.btn('set-group','迷你游戏精选 · 10 局','minigames')}</div>`:save?`<p>本机存档 · ${save.match.rules.mode==='mini'?'迷你游戏':'图板游戏'} · 第 ${save.round} 局</p><div class="pl-dialog-actions">${this.btn('resume','继续对局','',false,'pl-start')}</div>`:'<p>暂无本机存档。对局会在新回合开始时保存。</p>';
+    const body=this.modal==='customize'&&d?`<div class="pl-wardrobe-layout"><div class="pl-wardrobe-stage">${this.figure(d.look,this.customView,'pl-wardrobe-model')}${angles}</div><div class="pl-wardrobe-options">${modelRow}${rows}${capeRow}</div></div><div class="pl-dialog-actions">${this.btn('name','名称',String(d.slot))}${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='name'&&d?`<label class="pl-name-field">玩家名称<input id="pl-name-input" maxlength="16" value="${esc(d.name)}"></label><div class="pl-dialog-actions">${this.btn('apply','应用','',false,'pl-start')}</div>`:this.modal==='rules'?`<div class="pl-presets">${this.btn('set-group','标准派对 · 25 回合','standard')}${this.btn('set-group','极速派对 · 1 回合','quick')}${listMinigames().length ? this.btn('set-group','迷你游戏精选 · 10 局','minigames') : ''}</div>`:save?`<p>本机存档 · ${save.match.rules.mode==='mini'?'迷你游戏':'图板游戏'} · 第 ${save.round} 局</p><div class="pl-dialog-actions">${this.btn('resume','继续对局','',!this.canResume(save),'pl-start')}</div>`:'<p>暂无本机存档。对局会在新回合开始时保存。</p>';
     return `<div class="pl-dialog-scrim"><section class="pl-dialog ${this.modal==='customize'?'pl-wardrobe':''}" role="dialog" aria-modal="true" aria-labelledby="pl-dialog-title"><header><h3 id="pl-dialog-title">${title}</h3>${this.btn('close','关闭')}</header>${body}</section></div>`;
   }
 }

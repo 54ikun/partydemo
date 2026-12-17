@@ -14,7 +14,7 @@ test('缺省和非对象大厅输入归一化', () => {
   for (const value of [undefined, null, 42, 'mini']) assert.deepEqual(lobby.normalizeRules(value), lobby.DEFAULT_RULES);
 });
 test('大厅有效边界与枚举保持不变', () => {
-  const rules = { mode:'mini', maxPlayers:4, map:'astral', rounds:50, trophies:20, turnSeconds:90, minigames:30 };
+  const rules = { mode:'mini', maxPlayers:4, map:'astral', rounds:50, trophies:20, turnSeconds:90, minigames:30, fastWalk:true };
   assert.deepEqual(lobby.normalizeRules(rules), rules);
 });
 test('大厅拒绝字符串数字、小数、越界和非法枚举', () => {
@@ -87,7 +87,7 @@ test('原版棋盘格奖励与伤害下限，治疗不超上限', () => {
   assert.equal(healedHp(1, 30, 12), 13);
 });
 test('小游戏奖励阶梯支持超过四人的局', () => {
-  assert.deepEqual([1,2,3,4,5,8].map(minigameKeys), [15,10,6,3,3,3]);
+  assert.deepEqual([1,2,3,4,5,8].map(rank => minigameKeys(rank, 8)), [8,7,6,5,4,1]);
 });
 test('统计奖项所有并列第一都获奖，包括全零', () => {
   const players = [{ id:0, score:0 }, { id:1, score:0 }];

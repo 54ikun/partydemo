@@ -1,0 +1,19 @@
+{
+  "width": 14.8,
+  "spacing": 1.84,
+  "frameHeight": 14,
+  "frameWidth": 26,
+  "center": 5.25,
+  "entry": 22.5,
+  "lean": 0.34,
+  "pitchDeg": 25,
+  "front": 7.5,
+  "edge": -3.31,
+  "start": 0.75,
+  "retreat": 1.16,
+  "crouch": { "holdTicks": 28, "riseTicks": 8, "graceTicks": 3 },
+  "lava": -2.15,
+  "silver": 0.46,
+  "gold": 1.78,
+  "radius": 0.46
+}

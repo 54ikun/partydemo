@@ -7,9 +7,11 @@ import type { MinigameSimulation, SimulationIntent } from '../domain/minigame-si
 export type { SimulationContext, SimulationRules } from '../domain/minigame-simulation.mjs';
 import type { CharacterRig } from '../game/lobbyCharacter';
 import type { RealisticTextureBank } from '../game/pbrTextures';
+import type { SoundClip } from '../game/sound';
 
 export type { CharacterRig } from '../game/lobbyCharacter';
 export type { CharacterMotion } from '../game/characterMotions';
+export type { SoundClip } from '../game/sound';
 
 /** 单位圆内的移动向量（+Z 朝镜头）；aimX/Z 预留给瞄准来源。primary/secondary 表示按住，
  * Pressed/Released 仅当前逻辑帧有效，帧间短按可同时为真。 */
@@ -46,8 +48,12 @@ export interface MinigameManifest {
   readonly icon: string;
   /** 开场说明中的玩法目标，一两句即可。 */
   readonly goal: string;
-  /** 桌面端 HUD 底部提示。 */
+  /** 开场说明中的操作提示、计分规则。 */
   readonly hint: string;
+  readonly rules?: string;
+  /** 支持单人练习的 V2 插件填写；不改变正式对局的参赛人数。 */
+  readonly practice?: { readonly goal: string; readonly rules: string };
+  readonly actionHints?: Readonly<Partial<Record<MinigameAction, string>>>;
   readonly scoring: MinigameScoring;
   readonly durationSec: number;
   readonly version: number;
@@ -56,6 +62,8 @@ export interface MinigameManifest {
   readonly enabled: boolean;
   readonly order: number;
   readonly inputLayout: MinigameInputLayout;
+  /** 无摇杆双键布局的左键。只调整屏幕位置，不改变动作或键盘映射。 */
+  readonly leftAction?: MinigameAction;
   /** 声明使用的按键及显示名称。未声明的动作不显示触屏按钮。 */
   readonly actions?: Readonly<Partial<Record<MinigameAction, string>>>;
   /** 默认俯视镜头；会话可用 getCameraPose 覆盖。 */
@@ -69,6 +77,10 @@ export type LegacyManifest = Omit<MinigameManifest, LegacyDefaults> & Partial<Pi
 export interface MinigameCameraPose {
   readonly position: THREE.Vector3;
   readonly lookAt: THREE.Vector3;
+  /** 可选的镜头倍率，离开小游戏恢复为 1。 */
+  readonly zoom?: number;
+  /** 指定可见场地高度时使用正交投影，前后排保持相同比例。 */
+  readonly orthographicHeight?: number;
 }
 
 type Snapshot<T> = { readonly [K in keyof T]: Snapshot<T[K]> };
@@ -95,7 +107,7 @@ export interface MinigamePresentationContext {
   elapsed(): number;
   /** 仅供特效使用，与规则随机流隔离。 */
   random(): number;
-  sfx(name: MinigameSfx): void;
+  sfx(effect: MinigameSfx | SoundClip): void;
   /** 生成玩家角色并放入场地。角色网格为共享资源，由宿主负责释放，不进入 root 的释放范围。 */
   spawnCharacter(playerId: number): CharacterRig;
   /** 提前移除并释放本局创建的临时对象（如炮弹）。 */
@@ -113,8 +125,10 @@ export interface MinigameContext extends MinigamePresentationContext {
 }
 
 interface SessionHooks {
+  /** 与角色一起等候，场景未就绪前不能开始计时。 */
+  readonly ready?: Promise<void>;
   getPlayerPosition?(playerId: number): readonly [number, number, number] | null;
-  getCameraPose?(aspect: number): MinigameCameraPose | null;
+  getCameraPose?(aspect: number, preview: boolean): MinigameCameraPose | null;
   /** 释放 root 之外自行持有的资源；root 与角色由宿主处理。 */
   dispose?(): void;
 }
@@ -124,6 +138,8 @@ export interface MinigameSession extends SessionHooks {
 }
 
 export interface MinigamePresentation<Arena extends object = object> extends SessionHooks {
+  /** 仅播放演示，不推进真实模拟或消费输入。 */
+  preview?(dt: number, time: number): void;
   present(dt: number, time: number, frame: MinigameFrame<Arena>): void;
 }
 

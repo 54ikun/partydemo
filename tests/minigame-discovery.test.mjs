@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { discoverMinigames } from '../src/domain/minigame-discovery.mjs';
 import { supportsPlayers } from '../src/domain/minigame-manifest.mjs';
 import { createMinigameCoordinator } from '../src/domain/network-minigame.mjs';
 import { minigameCatalogPlugin } from '../tools/minigame-catalog.mjs';
+import { fixtureManifest } from './fixtures/minigame.mjs';
 
 test('正式插件：双端人数、轮换、时长、输入布局和带种子的初始状态一致', async t => {
   const vite = await createServer({
@@ -19,16 +20,10 @@ test('正式插件：双端人数、轮换、时长、输入布局和带种子�
   const client = await vite.ssrLoadModule('/src/minigames/registry.ts');
   const { entries } = await discoverMinigames();
   const manifests = entries.map(e => e.manifest);
-  const expected = [
-    ['cannon_circle', 10, 14, 'survival', 'move_actions', '跳跃'],
-    ['breaking_blocks', 20, 14, 'survival', 'move_actions', '跳跃'],
-    ['crystal_collect', 30, 30, 'score', 'move', undefined],
-  ];
-  for (const [id, order, durationSec, scoring, inputLayout, primary] of expected) {
-    const m = manifests.find(m => m.id === id);
-    assert.ok(m, id);
-    assert.deepEqual([m.minPlayers, m.maxPlayers, m.order, m.durationSec, m.scoring, m.inputLayout, m.actions?.primary],
-      [2, 8, order, durationSec, scoring, inputLayout, primary]);
+  assert.deepEqual(client.listPracticeGames(), manifests.filter(m => m.practice));
+  for (const id of ['cannon_circle', 'breaking_blocks', 'crystal_collect']) {
+    assert.equal(manifests.some(m => m.id === id), false);
+    assert.equal(client.getMinigameManifest(id), null);
   }
   await client.preloadMinigames(manifests.map(m => m.id));
   for (let count = 1; count <= 9; count++) {
@@ -47,9 +42,6 @@ test('正式插件：双端人数、轮换、时长、输入布局和带种子�
     assert.equal(coordinator.state.simulation.durationSec, durationSec);
     const local = rules.createMinigame({ id, seed: coordinator.state.seed, durationSec, players: [{ id: 0 }, { id: 1 }] });
     assert.deepEqual(local, coordinator.state.simulation);
-    assert.equal('balls' in local, id === 'cannon_circle');
-    assert.equal('blocks' in local, id === 'breaking_blocks');
-    assert.equal('stars' in local, id === 'crystal_collect');
     coordinator.reset();
   }
 });
@@ -63,7 +55,7 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
   const registry = join(root, 'src/minigames/registry.ts');
   await copyFile(new URL('../src/minigames/registry.ts', import.meta.url), registry);
   await copyFile(new URL('../src/domain/minigame-manifest.mjs', import.meta.url), join(root,'src/domain/minigame-manifest.mjs'));
-  const base = JSON.parse(await readFile(new URL('../src/minigames/plugins/cannon_circle/manifest.json', import.meta.url), 'utf8'));
+  const base = fixtureManifest;
   const sim = 'export function createMinigame(){} export function stepMinigame(){}';
   // The Node scanner must not evaluate this client-only module.
   const view = 'export default function createSession(){}; if(typeof window==="undefined")throw new Error("client only");';
@@ -75,8 +67,9 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
     if (simulation !== null) await writeFile(join(dir, 'simulation.mjs'), simulation);
     if (session !== null) await writeFile(join(dir, 'session.ts'), session);
   }
-  await fixture('new_game', { order: 5 }, sim, 'export default () => ({});');
-  await fixture('only_four', { minPlayers: 4, maxPlayers: 4 });
+  const practice = { goal: '练习一局', rules: '时间到结束' };
+  await fixture('new_game', { order: 5, practice }, sim, 'export default () => ({});');
+  await fixture('only_four', { minPlayers: 4, maxPlayers: 4, practice });
   await fixture('all_players');
   await fixture('bad_id', { id: 'not-valid' });
   await fixture('duplicate', { id: 'new_game' });
@@ -87,7 +80,7 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
   await fixture('no_sim', {}, null);
   await fixture('bad_exports', {}, 'export default {};');
   await fixture('broken', {}, 'throw new Error("broken simulation");');
-  await fixture('disabled', { enabled: false }, 'throw new Error("disabled simulation");');
+  await fixture('disabled', { enabled: false, practice }, 'throw new Error("disabled simulation");');
   await writeFile(join(plugins,'disabled','manifest.ts'), 'export default ' + JSON.stringify({ ...base, id:'disabled' }));
   const legacy = join(plugins, 'old_client');
   await mkdir(legacy);
@@ -111,6 +104,9 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
     },
   });
   const client = await import(pathToFileURL(join(root,'dist/registry.mjs')).href);
+  assert.deepEqual(client.listPracticeGames().map(m => m.id), ['new_game', 'only_four']);
+  assert.deepEqual(client.listMinigames(1), []);
+  assert.equal(client.practiceCover('new_game'), undefined);
   for (const count of [2,4,8]) {
     const ids = entries.filter(e=>supportsPlayers(e.manifest,count)).map(e=>e.manifest.id);
     assert.deepEqual(ids, count === 4 ? ['new_game','all_players','only_four'] : ['new_game','all_players']);
@@ -119,4 +115,5 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
   }
   await client.preloadMinigames(['new_game']);
   assert.equal(typeof client.getLoadedMinigame('new_game'), 'function');
+  assert.equal(client.getLoadedMinigame('only_four'), null);
 });

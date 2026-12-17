@@ -1,19 +1,32 @@
 // Procedural party feedback and the original board dice sounds.
 // Safe in headless/autoplay-restricted browsers: silently no-ops if unavailable.
 
+export type SoundClip = (ctx: BaseAudioContext) => AudioBuffer;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private diceSounds: { jumps: HTMLAudioElement[]; pop: HTMLAudioElement } | null = null;
-  public muted = false;
+  private silent = false;
   private inactive = false;
-  private voices = new Set<OscillatorNode>();
+  private voices = new Set<AudioScheduledSourceNode>();
+  private clips = new WeakMap<SoundClip, AudioBuffer>();
+
+  public get muted(): boolean { return this.silent; }
+  public set muted(value: boolean) {
+    this.silent = value;
+    if (value) this.stopPlayback();
+  }
 
   public setInactive(inactive: boolean): void {
     this.inactive = inactive;
     if (!inactive) return; // 下次用户操作时再恢复，避免后台声音补播。
+    this.stopPlayback();
+    if (this.ctx) void this.ctx.suspend().catch(() => {});
+  }
+
+  private stopPlayback(): void {
     for (const voice of this.voices) { try { voice.stop(); } catch { /* 已停止 */ } }
     this.voices.clear();
-    if (this.ctx) void this.ctx.suspend().catch(() => {});
     for (const clip of [...(this.diceSounds?.jumps ?? []), ...(this.diceSounds ? [this.diceSounds.pop] : [])]) {
       clip.pause();
       clip.currentTime = 0;
@@ -61,6 +74,30 @@ class SoundEngine {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** Render a reusable clip once, but give each playback its own session lifetime. */
+  public playClip(clip: SoundClip, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    let buffer = this.clips.get(clip);
+    if (!buffer) {
+      buffer = clip(ctx);
+      this.clips.set(clip, buffer);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    const stop = () => source.stop();
+    source.onended = () => {
+      signal.removeEventListener('abort', stop);
+      this.voices.delete(source);
+      source.disconnect();
+    };
+    source.start();
+    this.voices.add(source);
+    signal.addEventListener('abort', stop, { once: true });
   }
 
   private tone(freq: number, duration: number, type: OscillatorType = 'triangle', gainVal = 0.12, slideTo?: number, delay = 0): void {

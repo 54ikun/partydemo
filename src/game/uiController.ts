@@ -1,4 +1,6 @@
 import { Vector3, type Camera } from 'three';
+import { ArrowLeft, ChevronRight, CirclePlay, Clock3, Gamepad2, UserRound, createElement, type IconNode } from 'lucide';
+import { listPracticeGames, practiceCover } from '../minigames/registry';
 import type { LobbyCharacterImages } from './lobbyCharacterImages';
 import { ORIGINAL_CHARACTER_IDS } from '../../ds/lobby-rules.mjs';
 import { PartyLobby } from './partyLobby';
@@ -7,25 +9,14 @@ import type { OnlineLobbySnapshot, OnlinePartySystem } from '../multiplayer/onli
 import { CHARACTER_COLOR_SWATCHES, ORIGINAL_CHARACTERS } from './assetSlots';
 import type { BoardController, BoardRouteChoice, ToastEvent } from './boardController';
 import { ITEMS_CATALOG, MATCH_PRESETS } from './config';
-import { MinigameTouch } from '../minigames/touch';
-import { getMinigameManifest } from '../minigames/registry';
-import type { MinigameAction, MinigameManifest } from '../minigames/sdk';
+import { MinigameOverlay } from './minigameOverlay';
 import { sound } from './sound';
 import type { GameSnapshot, MainMenuView, PlayerState, ItemId } from './types';
 
-const MINIGAME_ACTION_KEYS: Record<MinigameAction, string> = { primary: 'Space', secondary: 'F' };
+const menuIcon = (node: IconNode) => createElement(node, { 'aria-hidden': 'true', 'stroke-width': 2.5 }).outerHTML;
 
 function itemArt(id: ItemId): string {
   return `<img class="pp-item-art" src="${import.meta.env.BASE_URL}assets/items/${id}.png" alt="" draggable="false">`;
-}
-
-function describeMinigameControls(manifest: MinigameManifest, touch: boolean): string {
-  const actions = (['primary', 'secondary'] as const).filter((action) => manifest.actions?.[action]);
-  const parts = touch
-    ? actions.length ? [`右侧按钮${actions.map((action) => manifest.actions![action]).join(' / ')}`] : []
-    : actions.map((action) => `${MINIGAME_ACTION_KEYS[action]} ${manifest.actions![action]}`);
-  if (manifest.inputLayout !== 'action') parts.unshift(touch ? '左侧摇杆移动' : 'WASD 或方向键移动');
-  return parts.join('，') + '。';
 }
 
 function escapeHtml(raw: string): string {
@@ -87,14 +78,7 @@ export class UiController {
   private routeChoices: readonly BoardRouteChoice[] = [];
   private routeButtons: HTMLButtonElement[] = [];
   private readonly projectedRouteChoice = new Vector3();
-  private readonly minigameBanner: HTMLDivElement;
-  private readonly minigameHud: HTMLDivElement;
-  private readonly minigameName: HTMLSpanElement;
-  private readonly minigameTime: HTMLSpanElement;
-  private readonly minigameAlive: HTMLSpanElement;
-  private readonly minigameTip: HTMLDivElement;
-  private readonly minigameTouch: MinigameTouch | null;
-  private readonly resultOverlay: HTMLDivElement;
+  private readonly minigameUI: MinigameOverlay;
   private readonly podiumOverlay: HTMLDivElement;
 
   private lastSignature = '';
@@ -134,29 +118,7 @@ export class UiController {
     this.bottomDock.className = 'pp-bottom-dock hidden';
     this.hudLayer.append(this.bottomDock);
 
-    // 3. Minigame Live HUD (top timer & controls tip)
-    this.minigameHud = document.createElement('div');
-    this.minigameHud.className = 'pp-mg-hud hidden';
-    this.minigameHud.innerHTML = `
-      <div class="pp-mg-pill">
-        <span class="pp-mg-name"></span>
-        <span class="pp-mg-stat"></span>
-        <span class="pp-mg-stat"></span>
-      </div>
-      <div class="pp-mg-tip"></div>
-      <button type="button" class="pp-tool-btn pp-mg-settings">设置</button>
-    `;
-    this.minigameName = this.minigameHud.querySelector<HTMLSpanElement>('.pp-mg-name')!;
-    const stats = this.minigameHud.querySelectorAll<HTMLSpanElement>('.pp-mg-stat');
-    this.minigameTime = stats[0];
-    this.minigameAlive = stats[1];
-    this.minigameTip = this.minigameHud.querySelector<HTMLDivElement>('.pp-mg-tip')!;
-    this.minigameHud.querySelector('.pp-mg-settings')!.addEventListener('click', () => {
-      this.releaseMinigameTouch();
-      this.openSettings();
-    });
-    this.hudLayer.append(this.minigameHud);
-    this.minigameTouch = touch ? new MinigameTouch(ui.root) : null;
+    this.minigameUI = new MinigameOverlay(ui, controller, characterImages, openSettings);
 
     // 4. On-demand loading overlay; values come from completed preparation stages.
     this.bootOverlay = document.createElement('div');
@@ -211,16 +173,6 @@ export class UiController {
     this.titleOverlay = document.createElement('div');
     this.titleOverlay.className = 'pp-title-overlay hidden';
     this.panelLayer.append(this.titleOverlay);
-
-    // 6. Minigame Intro Banner
-    this.minigameBanner = document.createElement('div');
-    this.minigameBanner.className = 'pp-center-modal hidden';
-    this.panelLayer.append(this.minigameBanner);
-
-    // 7. Minigame Result Overlay
-    this.resultOverlay = document.createElement('div');
-    this.resultOverlay.className = 'pp-center-modal hidden';
-    this.panelLayer.append(this.resultOverlay);
 
     // 8. Podium & Pummel Awards Overlay
     this.podiumOverlay = document.createElement('div');
@@ -291,7 +243,7 @@ export class UiController {
 
   public joinLobbySeat(): void { this.partyLobby.joinFromKeyboard(); }
 
-  public readonly releaseMinigameTouch = () => this.minigameTouch?.release();
+  public readonly releaseMinigameTouch = () => this.minigameUI.release();
 
   public render(): void {
     const snap = this.controller.getSnapshot();
@@ -302,7 +254,7 @@ export class UiController {
     const previewState = this.controller.getPreviewState();
     const preparation = mpSnap.connectedRoom?.preparation;
     this.networkStatus.hidden = (!mpSnap.connectedRoom && !mpSnap.disconnectedRoomId) ||
-      (snap.phase === 'board_turn' && !!mpSnap.connectedRoom && !preparation);
+      ((snap.phase === 'board_turn' || snap.phase.startsWith('minigame_')) && !!mpSnap.connectedRoom && !preparation && !mpSnap.disconnectedRoomId);
     const statusText = preparation
       ? `地图准备 #${preparation.generation} · ${Object.values(preparation.players).filter(status => status === 'ready').length}/${Object.keys(preparation.players).length} 已加载（90秒上限）`
       : mpSnap.statusMessage;
@@ -315,27 +267,7 @@ export class UiController {
     this.bootOverlay.classList.toggle('hidden', !snap.loading);
     if (snap.loading) this.updateLoadingVisuals(snap.loading);
 
-    // Update minigame live timer separately to avoid heavy DOM rebuild every frame
-    const manifest = getMinigameManifest(snap.minigameId);
-    if (snap.phase === 'minigame_play' && manifest) {
-      this.minigameHud.className = 'pp-mg-hud';
-      this.minigameTip.hidden = this.touch;
-      this.minigameTouch?.show(manifest, this.controller.minigame);
-      const texts: [HTMLElement, string][] = [
-        [this.minigameName, `${manifest.icon} ${manifest.name}`],
-        [this.minigameTime, `\u23F1 ${snap.minigameTimeLeft.toFixed(1)}s`],
-        [this.minigameAlive, manifest.scoring === 'score'
-          ? `\u2B50 得分 ${snap.minigameScore}`
-          : `\u2764\uFE0F 存活 ${snap.minigameAliveCount}/${snap.players.length}`],
-        [this.minigameTip, this.touch ? '' : manifest.hint],
-      ];
-      for (const [element, text] of texts) {
-        if (element.textContent !== text) element.textContent = text;
-      }
-    } else {
-      this.minigameHud.className = 'pp-mg-hud hidden';
-      this.minigameTouch?.hide();
-    }
+    this.minigameUI.render(snap);
 
     const fullPlayers = this.controller.getPlayers();
     const sig = JSON.stringify({
@@ -374,8 +306,6 @@ export class UiController {
     this.topBar.classList.toggle('hidden', !showBoardHud);
     this.bottomDock.classList.toggle('hidden', !showBoardHud || snap.overviewCamera);
     this.titleOverlay.classList.toggle('hidden', snap.phase !== 'title');
-    this.minigameBanner.classList.toggle('hidden', snap.phase !== 'minigame_intro');
-    this.resultOverlay.classList.toggle('hidden', snap.phase !== 'minigame_result');
     this.podiumOverlay.classList.toggle('hidden', snap.phase !== 'podium' && snap.phase !== 'awards');
     this.modalContainer.classList.toggle('hidden', !prompt || snap.phase !== 'board_turn');
 
@@ -385,10 +315,6 @@ export class UiController {
       this.renderTopBar(snap);
       this.renderBottomDock(snap);
       if (prompt) this.renderPromptModal(prompt);
-    } else if (snap.phase === 'minigame_intro') {
-      this.renderMinigameIntro(snap.minigameId);
-    } else if (snap.phase === 'minigame_result') {
-      this.renderMinigameResult(snap);
     } else if (snap.phase === 'podium' || snap.phase === 'awards') {
       this.renderPodiumOverlay(snap);
     }
@@ -496,7 +422,8 @@ export class UiController {
     mpSnap: OnlineLobbySnapshot,
     previewState: ReturnType<BoardController['getPreviewState']>,
   ): void {
-    this.titleOverlay.classList.toggle('pl-home', view === 'home');
+    const homeStyle = view === 'home' || view === 'practice';
+    this.titleOverlay.classList.toggle('pl-home', homeStyle);
     if (view === 'local_lobby' || (view === 'multiplayer' && mpSnap.connectedRoom)) {
       this.titleOverlay.classList.remove('pp-menu-standalone');
       if (view === 'local_lobby' && !this.titleOverlay.classList.contains('pl-room-shell')) this.partyLobby.enterLocal();
@@ -514,6 +441,8 @@ export class UiController {
     let panelBody = '';
     if (view === 'home') {
       panelBody = this.buildHomeMenuHtml(activePresetId, mpSnap, previewState);
+    } else if (view === 'practice') {
+      panelBody = this.buildPracticeMenuHtml();
     } else if (view === 'singleplayer') {
       panelBody = this.buildSingleplayerHtml(activePresetId, players, previewState.colorTintEnabled);
     } else if (view === 'multiplayer') {
@@ -528,7 +457,7 @@ export class UiController {
 
     this.titleOverlay.classList.toggle('pp-menu-standalone', view !== 'model_lab');
     this.titleOverlay.innerHTML = `
-      ${view === 'home' ? '<div class="pl-backdrop" aria-hidden="true"></div>' : ''}
+      ${homeStyle ? '<div class="pl-backdrop" aria-hidden="true"></div>' : ''}
       ${topRightTools}
       <div class="pp-menu-shell ${widePanelClass}">
         ${panelBody}
@@ -545,6 +474,11 @@ export class UiController {
     // Bind active sub-view interactions
     if (view === 'home') {
       this.bindHomeMenuEvents();
+    } else if (view === 'practice') {
+      this.titleOverlay.querySelector('#btn-menu-back')?.addEventListener('click', () => this.controller.setMenuView('home'));
+      for (const entry of this.titleOverlay.querySelectorAll<HTMLButtonElement>('[data-practice-game]')) {
+        entry.addEventListener('click', () => this.controller.launchPractice(entry.dataset.practiceGame!, this.partyLobby.getLocalProfile()));
+      }
     } else if (view === 'singleplayer') {
       this.bindSingleplayerEvents();
     } else if (view === 'multiplayer') {
@@ -570,7 +504,7 @@ export class UiController {
       <div class="pp-menu-header">
         <div class="pp-badge">加勒比黄金日落 · 3D 派对大乱斗</div>
         <h1 class="pp-menu-title">揍击派对 3D</h1>
-        <p class="pp-menu-sub">掷骰抢夺圣杯 · 11 种派对道具 · 3D 迷你游戏乱斗</p>
+        <p class="pp-menu-sub">掷骰抢夺圣杯 · 11 种派对道具</p>
       </div>
 
       <div class="pp-menu-nav">
@@ -592,6 +526,12 @@ export class UiController {
           <span class="pp-status-chip ${mpBadge.cls}">${mpBadge.label}</span>
         </button>
 
+        <button id="btn-menu-practice" class="pp-nav-btn practice" aria-label="小游戏练习">
+          <span class="pp-nav-icon">${menuIcon(Gamepad2)}</span>
+          <span class="pp-nav-copy"><b>小游戏练习</b><small>单人挑战 · 自选小游戏</small></span>
+          <span class="pp-nav-arrow">${menuIcon(ChevronRight)}</span>
+        </button>
+
         <button id="btn-menu-model-lab" class="pp-nav-btn">
           <span class="pp-nav-icon">🦴</span>
           <span class="pp-nav-copy">
@@ -604,7 +544,7 @@ export class UiController {
         <button id="btn-menu-rules" class="pp-nav-btn">
           <span class="pp-nav-icon">📜</span>
           <span class="pp-nav-copy">
-            <b>玩法规则与键位说明</b>
+            <b>玩法规则与操作说明</b>
             <small>棋盘格子、道具效果、小游戏操控一目了然</small>
           </span>
           <span class="pp-nav-arrow">›</span>
@@ -612,14 +552,16 @@ export class UiController {
       </div>
 
       <div class="pp-menu-footer">
-        <div class="pp-meta-line"><span>🏆 图板 / 迷你游戏</span><b>4–8 个席位</b></div>
+        <div class="pp-meta-line"><span>🏆 派对对局</span><b>4–8 个席位</b></div>
         <div class="pp-meta-line"><span>🦴 角色模型</span><b>焦糖 · ${tintLabel}</b></div>
-        <div class="pp-menu-tip">${this.touch ? '点击全局视角 · 单指拖动 · 双指缩放' : '点击全局视角或按 E 切换'}</div>
       </div>
     `;
   }
 
   private bindHomeMenuEvents(): void {
+    this.titleOverlay.querySelector('#btn-menu-practice')?.addEventListener('click', () => {
+      this.controller.setMenuView('practice');
+    });
     this.titleOverlay.querySelector('#btn-local-lobby')?.addEventListener('click', () => {
       this.controller.setMenuView('local_lobby');
     });
@@ -635,6 +577,27 @@ export class UiController {
     this.titleOverlay.querySelector('#btn-menu-rules')?.addEventListener('click', () => {
       this.controller.setMenuView('rules');
     });
+  }
+
+  private buildPracticeMenuHtml(): string {
+    const games = listPracticeGames();
+    return `<div class="pp-practice-head">
+        <button id="btn-menu-back" title="返回主页" aria-label="返回主页">${menuIcon(ArrowLeft)}</button>
+        <h2>小游戏练习</h2><span>${menuIcon(UserRound)}单人</span>
+      </div>
+      <div class="pp-practice-games" role="group" aria-label="选择小游戏">
+        ${games.map(game => {
+          const cover = practiceCover(game.id);
+          return `<button data-practice-game="${escapeHtml(game.id)}" aria-label="${escapeHtml(game.name)}">
+            ${cover ? `<img src="${escapeHtml(cover)}" alt="" loading="lazy" draggable="false">` : ''}
+            <span class="pp-practice-info">
+              ${cover ? '' : `<span class="pp-nav-icon" aria-hidden="true">${escapeHtml(game.icon)}</span>`}
+              <span class="pp-nav-copy"><b>${escapeHtml(game.name)}</b><small>${escapeHtml(game.hint)}</small></span>
+              <span class="pp-practice-time">${menuIcon(Clock3)}${game.durationSec} 秒</span>${menuIcon(CirclePlay)}
+            </span>
+          </button>`;
+        }).join('') || '<p class="pp-empty-box">暂无可练习的小游戏</p>'}
+      </div>`;
   }
 
   private buildSingleplayerHtml(
@@ -860,7 +823,7 @@ export class UiController {
 
     const roomsListHtml =
       mp.checkStatus !== 'ready'
-        ? `<div class="pp-empty-box">${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '当前未处于 Craft 固定版本联机环境。请打包并打开固定版本试玩，或返回主界面体验单人/AI 派对。' : '请先连接独立大厅服务；本地开发需启动服务端。联机支持真人棋盘比赛，单人/AI 和仅限迷你游戏可从单机大厅进入。'}</div>`
+        ? `<div class="pp-empty-box">${import.meta.env.VITE_ENABLE_CRAFT_ONLINE === 'true' ? '当前未处于 Craft 固定版本联机环境。请打包并打开固定版本试玩，或返回主界面体验单人/AI 派对。' : '请先连接独立大厅服务；本地开发需启动服务端。联机支持真人棋盘比赛，单人/AI 可从单机大厅进入。'}</div>`
         : mp.listError
           ? `<div class="pp-empty-box error">房间列表获取失败：${escapeHtml(mp.listError)}</div>`
           : !mp.listLoaded
@@ -1186,11 +1149,7 @@ export class UiController {
         </div>
         <div class="pp-rule-card">
           <b>🎮 回合末 3D 迷你游戏</b>
-          <p>每回合结束后全员进入 3D 乱斗（加农炮圈 / 碎裂方块），用 WASD/方向键走位、Space 跳跃，按名次赢取钥匙与稀有道具。</p>
-        </div>
-        <div class="pp-rule-card">
-          <b>⌨️ 快捷操作</b>
-          <p><b>Space</b>：掷骰 / 跳跃 · <b>E</b>：切换棋盘全局视角 · <b>左键拖拽</b>：旋转 3D 镜头。</p>
+          <p>有适合当前人数的迷你游戏时，每轮棋盘结束后按该玩法的提示操作，按名次获得奖励。没有可用玩法时，直接继续棋盘对局。</p>
         </div>
       </div>
     `;
@@ -1242,7 +1201,7 @@ export class UiController {
         <button id="btn-overview" class="pp-tool-btn" aria-pressed="${snap.overviewCamera}">${snap.overviewCamera ? '跟随镜头' : '全局视角'}</button>
         <button id="btn-board-settings" class="pp-tool-btn subtle">设置</button>
         <button id="btn-back-home" class="pp-tool-btn subtle">${snap.boardTrial ? (snap.boardTrial.c4 ? '退出联机比赛' : '退出联机实验') : '主菜单'}</button>
-        ${snap.overviewCamera ? `<span class="pp-map-controls">${this.touch ? '单指拖动 · 双指缩放' : '拖动 / 方向键平移 · 滚轮缩放'}</span>` : ''}
+        ${snap.overviewCamera ? `<span class="pp-map-controls">${this.touch ? '单指拖动 · 双指缩放' : '拖动平移 · 滚轮缩放'}</span>` : ''}
       </div>
     `;
 
@@ -1416,61 +1375,6 @@ export class UiController {
     });
   }
 
-  private renderMinigameIntro(mgId: ReturnType<BoardController['getSnapshot']>['minigameId']): void {
-    const manifest = getMinigameManifest(mgId);
-    if (!manifest) return;
-    const win = manifest.scoring === 'score' ? '时间结束时得分最高者获胜。' : '坚持到最后即可获胜。';
-
-    this.minigameBanner.innerHTML = `
-      <div class="pp-modal-card">
-        <div class="pp-badge">${this.controller.getSnapshot().matchMode === 'mini' ? '全员 3D 乱斗 · 争夺本局胜利' : '全员 3D 乱斗 · 决定下回合行动顺位'}</div>
-        <h2 class="pp-modal-title">${escapeHtml(`${manifest.icon} 回合末小游戏：${manifest.name}`)}</h2>
-        <p class="pp-modal-sub">${escapeHtml(manifest.goal + describeMinigameControls(manifest, this.touch) + win)}</p>
-        <button id="btn-minigame-start" class="pp-primary-btn">🔥 立即开战</button>
-      </div>
-    `;
-    if (this.controller.getSnapshot().boardTrial?.c3) {
-      const button = this.minigameBanner.querySelector<HTMLButtonElement>('#btn-minigame-start');
-      if (button) { button.disabled = true; button.textContent = '全员资源就绪后，由服务器倒计时开始'; }
-    }
-    this.minigameBanner.querySelector('#btn-minigame-start')?.addEventListener('click', () => {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      this.controller.beginMinigamePlay();
-    });
-  }
-
-  private renderMinigameResult(snap: ReturnType<BoardController['getSnapshot']>): void {
-    const rows = snap.minigameStandings
-      .map((s) => {
-        const player = this.controller.getPlayers()[s.playerId];
-        const itemLabel = s.itemAwarded ? `${itemArt(s.itemAwarded)} ${ITEMS_CATALOG[s.itemAwarded].name}` : '—';
-        return `
-          <div class="pp-result-row">
-            <span class="pp-rank-num">#${s.rank}</span>
-            <span class="pp-result-name" style="color:${player.colorHex}">${escapeHtml(player.name)}</span>
-            <span class="pp-result-val">${s.score === undefined ? `⏱ ${s.survivedSec}s` : `⭐ ${s.score}`}</span>
-            <span class="pp-result-val">🔑 +${s.keysAwarded}</span>
-            <span class="pp-result-item">${itemLabel}</span>
-          </div>
-        `;
-      })
-      .join('');
-
-    const nextText = snap.boardTrial?.c4 ? '服务器将在结果窗口结束后继续或进入终局颁奖' : snap.boardTrial?.c3 ? '服务器将在结果窗口结束后返回棋盘（无最终颁奖）' : snap.round >= snap.maxRounds ? '🏆 进入 Pummel Awards 颁奖典礼' : '➡️ 返回棋盘 · 下一回合';
-
-    this.resultOverlay.innerHTML = `
-      <div class="pp-modal-card wide">
-        <div class="pp-badge">迷你游戏结算 · 下回合将按此排名行动</div>
-        <h2 class="pp-modal-title">本局战果与奖励</h2>
-        <div class="pp-result-table">${rows}</div>
-        <button id="btn-minigame-continue" class="pp-primary-btn">${nextText}</button>
-      </div>
-    `;
-    this.resultOverlay.querySelector('#btn-minigame-continue')?.addEventListener('click', () => {
-      this.controller.continueAfterMinigame();
-    });
-  }
-
   private renderPodiumOverlay(snap: ReturnType<BoardController['getSnapshot']>): void {
     const allPlayers = this.controller.getPlayers();
     const ranked = this.controller.podiumOrder;
@@ -1540,10 +1444,7 @@ export class UiController {
     this.modalContainer.remove();
     this.routeLayer.remove();
     this.namesLayer.remove();
-    this.minigameBanner.remove();
-    this.minigameHud.remove();
-    this.minigameTouch?.dispose();
-    this.resultOverlay.remove();
+    this.minigameUI.dispose();
     this.podiumOverlay.remove();
   }
 }

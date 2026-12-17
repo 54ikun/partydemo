@@ -2,6 +2,7 @@ import { createMinigameRuntime, MINIGAME_STEP, type MinigameSimulation, type Sim
 import type { MinigameEvent, MinigameFrame, MinigameIntent, MinigamePlayer, SimulationRules } from '../sdk';
 
 interface DriverOptions {
+  practice?: boolean;
   players: readonly MinigamePlayer[];
   durationSec: number;
   seed: number;
@@ -13,7 +14,7 @@ interface DriverOptions {
 export function simulationDriver(ctx: DriverOptions, id: string, rules?: SimulationRules) {
   if (!ctx.authority && !rules) throw new Error(`小游戏模拟尚未预载：${id}`);
   const local = ctx.authority || !rules ? null : createMinigameRuntime({
-    id, seed: ctx.seed, durationSec: ctx.durationSec,
+    id, seed: ctx.seed, durationSec: ctx.durationSec, practice: ctx.practice,
     players: ctx.players.map(p => ({ id: p.id, ai: p.control === 'ai' })),
   }, rules);
   type InputMap = ReadonlyMap<number, MinigameIntent>;

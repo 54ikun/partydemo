@@ -6,7 +6,6 @@ export const LANDING_RULES = Object.freeze({
   bloodTideRounds: 2,
   wormRounds: 1,
 });
-const MINIGAME_KEYS = Object.freeze([15, 10, 6, 3]);
 export function telemetry(player) {
   return player.telemetry ??= { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0, stepsWalked: 0, itemsUsed: 0 };
 }
@@ -23,15 +22,15 @@ export function settleMatch(players, mode = 'board') {
   ].map(([id, title, desc, field]) => {
     const leaders = pickStatLeaders(players, p => telemetry(p)[field]);
     return { id, title, desc, winnerIds: leaders.winners, statValue: leaders.val };
-  });
+  }).filter(award => award.id !== 'most_minigames' || award.statValue > 0);
   if (mode !== 'mini') for (const award of awards) for (const id of award.winnerIds) players.find(p => p.id === id).goblets++;
   return { awards, ranked: rankPlayers(players) };
 }
 export function healedHp(hp, maxHp, amount) {
   return Math.min(maxHp, hp + amount);
 }
-export function minigameKeys(rank) {
-  return MINIGAME_KEYS[Math.min(MINIGAME_KEYS.length - 1, rank - 1)] ?? 3;
+export function minigameKeys(rank, playerCount) {
+  return playerCount - rank + 1;
 }
 export function pickStatLeaders(players, getter) {
   let best = -1;

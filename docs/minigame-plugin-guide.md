@@ -1,104 +1,102 @@
-# 小游戏内核 V2 插件开发指南
+# 小游戏制作指南
 
-适用范围：单机棋盘、单机纯小游戏、独立联机棋盘。下面的示例来自[星光争夺](../src/minigames/plugins/crystal_collect/)，不需要注册白名单或改棋盘。联机大厅目前不提供纯小游戏模式。
+当前首款插件是[跳跃尖刺](../src/minigames/plugins/spike_jump/)。单机可在大厅选择「仅限迷你游戏」，独立联机通过棋盘进入。每轮结束后，如果当前人数没有可用插件，沿用行动顺序进入下一轮，最后一轮直接结算。
 
-## 第四款游戏怎么接入
+### 单人练习
 
-1. 新建 `src/minigames/plugins/<id>/`。先写下面三个入口；规则参数、AI、场地和用例按需拆分在同一目录。不要复制其他插件的测试截图或引用其他插件的代码。
-2. 从[星光争夺清单](../src/minigames/plugins/crystal_collect/manifest.json)起步。换成自己的 ID、说明、人数、默认时长、计分和操作方式。若要排在现有三款之后，设 `order: 40`。开发中可先禁用，验证发现前设 `enabled: true`。
-3. 写纯模拟和单机 AI，先用固定种子跑到结束；再写表现，把同一状态投影成角色、场地和反馈。不要自行启动游戏循环。
-4. 重启 Vite 和独立服务端，刷新客户端。核对双端清单，再从单机大厅选「仅限迷你游戏」，局数至少 4、人数符合要求，确认第 4 局能操作、结算并切换。若要检查下一局，设为 5 局。按实际入选顺序计数，人数不符会跳过。
-5. 为新玩法验证一次双人联机（若支持两人），核对两侧与服务端的结果和奖励。不要把旧游戏的测试通过当成新游戏已联调。改变轮换后也要核对旧测试对局号和下一局的预期。
+从主页进入「小游戏练习」，选择游戏后在准备页开始。练习只使用本地角色，不加 AI、不加载棋盘，不发奖、改行动顺序或写入存档。局中可以重新练习、返回选单或主页；成绩页可按空格再来一次。
 
-| 文件 | 最小职责 | 对照 |
-| --- | --- | --- |
-| `manifest.json` | 唯一共享元数据，目录名与 ID 相同 | [校验器](../src/domain/minigame-manifest.mjs) |
-| `simulation.mjs` | 具名导出 `createMinigame` 和 `stepMinigame`，Node 可直接导入 | [计分模拟](../src/minigames/plugins/crystal_collect/simulation.mjs) |
-| `session.ts` | 默认导出 `definePresentation` 工厂，只负责客户端表现 | [表现与清理](../src/minigames/plugins/crystal_collect/session.ts) |
+支持单人的 V2 插件在 `manifest.json` 里加上 `"practice": { "goal": "单人目标", "rules": "单人规则" }`，正式局的 `minPlayers` 保持不变。启用的插件按 `order`、ID 排序。可选的 `practice.webp` 放在插件目录，建议用 1200 × 500 的实机截图；没有图片时展示 `icon`。
 
-`bot.mjs`、`rules.json`、`arena.ts`、`dial.ts` 是示例自己的拆分，并非自动加载入口。AI 文件需要由模拟显式导入；要让单机 AI 参赛者主动操作，必须实现其决策。
+练习时 `createMinigame` 收到 `practice: true` 和一名真人。`createRunnerState` 会保留该标记；自建状态也应传给 `finishMinigame`。确保一人时站位、镜头和结束判定有效。例如《跳跃尖刺》练习出局后播放一秒落浆动画即可结算，正式局始终等到倒计时归零。
 
-## 清单与输入
+### 跳跃尖刺：素材与验证
 
-ID 匹配 `^[a-z][a-z0-9_]{1,47}$`。必填非空 `name/icon/goal/hint`、正整数 `version`、整数 `minPlayers/maxPlayers`（2 至 8，含边界）、有限正数 `durationSec`、布尔值 `enabled`、整数 `order`、`scoring` 和 `inputLayout`。可选镜头 `camera` 同时给出 `height/depth/lookY`。先筛选可用插件和人数，再按 `order` 升序、相同按 ID 排序。
+准备页与实战都从侧面向下看 25°。`getCameraPose` 返回 `orthographicHeight` 时使用正交镜头，退出后恢复棋盘的透视镜头。横屏实战以原六人局的取景高度 14 为基准，只按屏幕比例和说明栏留白调整，不随人数缩放角色。角色沿 X 轴排成一列，石台水平延伸至画面右侧之外。`sideView` 让台面、角色和每根滚筒共用一个排距方向，前后排在屏幕上也等大平行。
 
-| 当前顺序 | 人数 | 默认时长 | 计分 | 操作 |
-| --- | --- | --- | --- | --- |
-| 10 加农炮圈 `cannon_circle` | 2–8 | 14 秒 | `survival` | `move_actions`，主动作跳跃，可二段跳 |
-| 20 碎裂方块 `breaking_blocks` | 2–8 | 14 秒 | `survival` | `move_actions`，主动作跳跃 |
-| 30 星光争夺 `crystal_collect` | 2–8 | 30 秒 | `score` | `move`，触碰拾取 |
+标准局第一组有四根滚筒，随后每组三或四根，沿 -Z 从右向左依次进场。首根在 4.7 秒经过起始线，之后速度逐根上升，组内间隔逐渐缩短，最短 54 帧。相同站位在同一帧判定；击退只改变个人 Z 位置。5.8 秒快速局的首根在 2.4 秒经过起始线。
 
-- `move`：不声明动作。WASD、方向键或手机摇杆；`moveX/moveZ` 在单位圆内，正 Z 朝镜头。
-- `move_actions`：移动加一到两个动作，例如 `"actions": { "primary": "跳跃" }`。主动作 Space，副动作 F 或 Shift；触屏按声明显示按钮。
-- `action`：只声明一个动作，不显示摇杆。不能在清单中声明未实现的双摇杆等控件。
-- [本地输入](../src/minigames/input.ts)中 `primary/secondary` 表示按住，`Pressed/Released` 后缀是本帧边沿。短按可能同帧按下又松开；单次触发看 `primaryPressed`。不要在表现层再监听键盘。
-- 联机客户端约每 100 ms 在现有消息中提交四字段意图：`moveX/moveZ/primary/secondary`，其中主动作是按下脉冲，不是连续按住。不要依赖本地可选的 `aimX/aimZ`、逐帧边沿或客户端上报分数来实现联机规则。
+屏幕左蹲右跳，点击和触摸通用。下蹲动画和金筒判定共用 `arena.json` 的 `crouch` 参数和 60 Hz 逻辑时钟。落地时按下副动作立即生效，低姿 28 帧，起身 8 帧，其中起身前 3 帧（50 毫秒）仍能躲过金筒。按住或动作中连点不续蹲，起跳立即取消保护。`crouch.py` 在 Blender 中用项目角色的骨骼制作屈膝、弯腰、低头动作，输出 `crouch.json`，运行时在原动画和低姿之间混合。`--` 后可选传入可编辑姿势的保存路径。
 
-## 模拟、AI 与结算
+`sounds.ts` 定义这款游戏的短音效。`session.ts` 只对本机座位播放，按该玩家与下一根滚筒的距离和筒速提前约半秒提示。连续躲避时得分铃声随旋律变化，挨打重置。`ctx.sfx()` 既接受通用音效名，也接受可复用的 `SoundClip` 函数；宿主按函数缓存音频，退出或重开即停止本局声音。
 
-接口见 [SimulationRules](../src/domain/minigame-simulation.d.mts)。纯规则不依赖浏览器、Three.js、音效、棋盘、网络或真实时钟。状态只放可序列化数据，不放函数、随机流或场景对象。
+`arena.json` 同时提供模拟与 Blender 的石台边界、滚筒轴心、尖刺半径和退步距离。`forge.blend` 是可编辑场景，`forge.glb` 是游戏加载的压缩模型。以下 Blender 5.2 命令会从脚本**重新生成并覆盖这两个文件**，手工修改过的源文件请先另存。
 
-1. `createMinigame({ id, players, durationSec, seed, random })` 返回初始状态。沿用 [createRunnerState](../src/domain/minigame-simulation.mjs) 可得到角色、逻辑帧和空结果。保留参赛 ID 与顺序，初始 `tick = 0`、`ended = false`。星光争夺把每人 `score` 设为 0，初始化 `stars` 和 `pickups`。
-2. `stepMinigame(state, inputs, random)` 每次只推进一帧。已结束直接返回 `false`。使用 [advanceTimer](../src/domain/minigame-gameplay.mjs) 一次，先记下是否超时，再处理这一帧的所有输入、移动、接触和计分；正常推进返回 `true`。每帧用 `inputs.get(player.id)`，不能假定 ID 等于数组下标。
-3. 初始化和步进都用宿主传入的同一条 `random` 流，不要每帧重新播种。复现问题需记录插件版本、种子、实际时长、有序参赛者及 AI 标记、逐帧输入。星光的分值、权重、刷新帧数见 [rules.json](../src/minigames/plugins/crystal_collect/rules.json)。
-4. 仅当 `player.ai` 时调用策略。[chaseIntent](../src/minigames/plugins/crystal_collect/bot.mjs) 从移动前的位置、星光价值和竞争情况计算目标，通过 `frameIntent` 返回和真人相同的操作。先为全员选好输入，再统一移动；同帧争抢时最近者获得，等距保留先出场者。独立联机只使用真人席位。
-5. 最后一帧的拾取也要计分。调用 `finishMinigame(state, manifest.scoring)` 生成 `standings` 并置 `ended`。每位参赛者恰好一次；`score` 分数降序、同分同名次；`survival` 存活者并列第一，淘汰越晚排名越高，同时淘汰按稳定顺序区分。生存类可参考[碎裂方块的 survivalStep](../src/minigames/plugins/breaking_blocks/simulation.mjs)。
-6. [结算器](../src/domain/minigame-rewards.mjs)由单机控制器或服务端每局创建一次，按实际名次发奖并生成唯一行动顺序。例如 100、100、80、50 分排 1、1、3、4 名，前两位同奖但行动顺序不重复。插件不直接修改钥匙、道具、棋盘、统计或下轮顺序。
-
-**时间边界**：固定 60 Hz。单次单机最多补 3 步，服务端最多 15 步，丢弃超出部分。单机快速模式覆盖为 5.8 秒，独立服务端显式配置 `boardRules.minigame.durationSec` 才覆盖清单；联机客户端读快照。30 秒为 1800 帧，5.8 秒为 348 帧。到时仍未结束或帧号不对会被当作异常，不会补造名次。单机失焦、后台或设置暂停时不推进，联机服务端继续计时。
-
-## 表现和资源归属
-
-[SDK](../src/minigames/sdk.ts) 的 `definePresentation` 只提供表现上下文。单机宿主驱动本地模拟；联机经过 `loading → intro → playing → result`，客户端只报就绪、发意图和显示收到的权威快照。不要在 `present` 中再算一次拾取、淘汰或发奖，也不要使用旧版 `defineSession` 的写接口。
-
-```ts
-// session.ts 的角色投影部分。星光、场地及反馈另见示例。
-import { definePresentation } from '../../sdk';
-import { spawnRunners, runnerPosition } from '../../kit/runner';
-import { runnerPresentation } from '../../kit/runnerPresentation';
-
-export default definePresentation(ctx => {
-  const runners = spawnRunners(ctx);
-  const pose = runnerPresentation(ctx.networked);
-  return {
-    present(dt, time, { state }) {
-      for (const r of runners) {
-        Object.assign(r, state.players.find(p => p.id === r.player.id));
-        pose(r, state.tick, dt, time);
-      }
-    },
-    getPlayerPosition: id => runnerPosition(runners, id),
-  };
-});
+```sh
+blender -b --factory-startup --python-exit-code 1 -P src/minigames/plugins/spike_jump/forge.py
+blender -b --factory-startup --python-exit-code 1 -P src/minigames/plugins/spike_jump/crouch.py -- test-results/spike-mobile/crouch.blend
+node --test src/minigames/plugins/spike_jump/spike.test.mjs
+# 以下命令需先启动客户端；非默认端口可设置 GAME_URL
+node tools/smoke-minigame-practice.mjs
+node tools/smoke-minigame-practice.mjs --mobile
+node src/minigames/plugins/spike_jump/smoke.mjs
+node src/minigames/plugins/spike_jump/smoke.mjs --mobile
+node tools/smoke-minigames.mjs
 ```
 
-- `frame.state` 是只读快照，`frame.events` 只有新增的淘汰和结束事件。星光争夺把短期拾取记录保存在 `state.pickups`，按 `tick` 去重播放音效，避免同帧重复或跨快照漏掉反馈。表现使用 `ctx.random()` 和 `ctx.sfx()`，不消耗规则随机流。
-- 场地挂到 `ctx.root`，宿主去重释放树内几何体和材质。角色用 `ctx.spawnCharacter` 或 `spawnRunners`，交给宿主释放。不要销毁 `ctx.textures` 中的共享贴图。
-- 插件自建的 Canvas 纹理、实例缓冲、挂在角色上的附加物、定时器等用 `ctx.onDispose` 或 `dispose()` 清理。监听和异步任务绑定 `ctx.signal`。提前移除独占网格可用 `ctx.disposeObject`；多对象共享材质时不要随单个对象释放它。退出、失败和再次进入都应检查旧对象已脱离且资源只释放一次。
+## 先做一个能反复试玩的原型
 
-## 调试与双端确认
+先写一句话说明「玩家做什么、对手怎样影响这个选择、谁获胜」。首款建议只做一个小场地、一个主动作和一个明确胜负条件，用 **30–45 秒** 作为首轮试玩目标。例如「推箱擂台」：移动抢位置，按键把争夺中的箱子推向对手，倒计时结束时看谁把最多箱子推入计分区。先做灰盒，用颜色区分玩家、目标和危险区域；先验证规则，再投入正式模型和特效。
 
-在项目根目录使用 Node.js 22.12 或更高版本及已安装的锁定依赖。以下命令按问题选择，不要求全跑。浏览器脚本会自行启动临时服务，默认使用 Edge，可设置 `BROWSER_CHANNEL` 选择已安装的浏览器通道。
+1. **可操作**：做出角色移动、核心动作和一次有效得分或淘汰；先用一名真人加一个 AI 完成一局。
+2. **可读**：新玩家看完一行提示就知道如何尝试；危险或可得分时先给信号，动作成功后用音效、动画或短提示确认。横屏手机上检查摇杆和按钮不会挡住关键区域。
+3. **有取舍**：连续试玩几局，确认有不同可行决策，领先者不会立刻锁定胜局，AI 会参与也会犯错。根据试玩再改速度、预警时间、镜头和得分节奏。
+4. **可接入**：固定输入能复跑同一结果；确认结束、重开、退出和双人联机发奖一次，再替换正式资源。
 
-| 要确认的内容 | 定向命令或操作 |
+## 三个插件入口
+
+在 `src/minigames/plugins/<id>/` 写三个文件。玩法模型、音效参数、机器人与测试可放同目录，插件之间无需相互引用。
+
+| 文件 | 职责 |
 | --- | --- |
-| 双端清单与初始状态 | `node --test --test-name-pattern="正式插件" tests/minigame-discovery.test.mjs` |
-| 第三款纯逻辑、固定种子、争抢、超时和并列 | `node --test src/minigames/plugins/crystal_collect/crystal.test.mjs` |
-| 单机棋盘、纯小游戏、两轮退出清理 | `node tools/smoke-minigame-migration.mjs` |
-| 第三款桌面与手机横屏模拟 | `node src/minigames/plugins/crystal_collect/smoke.mjs`，会更新插件内的验证截图 |
-| 第三款最小双人 WebSocket 联调 | `node tools/smoke-minigame-network.mjs`，两个独立浏览器上下文，仅测这一局 |
+| `manifest.json` | 双端共享的 ID、人数、时长、目标、计分与输入说明。 |
+| `simulation.mjs` | 导出 `createMinigame` 和 `stepMinigame`，负责移动、判定、AI、计分和结束。 |
+| `session.ts` | 默认导出 `definePresentation(...)`。从状态渲染场地、角色和反馈，管理镜头和资源。 |
 
-**发现失败**：检查终端和浏览器中 `[minigames]` 诊断。[目录扫描器](../src/domain/minigame-discovery.mjs)供 Vite 虚拟清单和 Node 共用。Node 检查 `session.ts` 是否存在，但只加载模拟；[客户端注册表](../src/minigames/registry.ts)预载时才检查表现工厂。只有旧版 `manifest.ts` 的目录不能进共享轮换。若只在一端看到插件，先确认启用、人数、目录名、模拟导出、客户端预载和两端版本，重启后再查。
+例如目录名为 `crate_ring`，第一款的清单可以从这里开始。三个文件都写好后把 `enabled` 改为 `true`。
 
-**运行时排查**：开发页控制台可用 `window.__GAME_PROBE__.snapshot().game` 查看 `phase`、`minigameId`、`minigameTimeLeft`、`minigameScore`、`minigameStandings` 和 `players`。单机选择棋盘时等所有玩家完成一轮，再比对结算前后钥匙、道具和下一轮行动顺序。纯小游戏按局数继续，不返回棋盘。
+```json
+{
+  "id": "crate_ring",
+  "name": "推箱擂台",
+  "icon": "📦",
+  "goal": "把箱子推入计分区，得分最高者获胜。",
+  "hint": "靠近箱子后使用推箱。",
+  "version": 1,
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 40,
+  "enabled": false,
+  "order": 10,
+  "scoring": "score",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "推箱" }
+}
+```
 
-**新插件联调**：分别运行 `npm run server` 和 `npm run dev`，两个独立窗口进入本地联机大厅，创建并加入同一房间，两人入座、无 AI，由房主开始棋盘比赛。核对双方加载同一插件、各自操作有效、服务端结果一致、结果窗口结束后奖励只增加一次。若沿用[双人定向脚本](../tools/smoke-minigame-network.mjs)，要按目标玩法替换操作和断言：脚本定位的是第 3 款，服务端进小游戏前轮数已加一，因此第 4 款对应 `board.round = 5`（假设四款都支持两人）。局号定位只在隔离测试进程使用，不增加网络跳轮入口。
+只生存就用 `scoring: "survival"`；只移动用 `move`；无摇杆用 `action`。`action` 和 `move_actions` 都支持一到两个动作。手机和电脑均显示屏幕控件，准备页只说明屏幕操作。无摇杆双键默认左主右副；加 `"leftAction": "secondary"` 可交换左右，不改变键盘映射（主动作 Space，副动作 F 或 Shift）。[清单校验器](../src/domain/minigame-manifest.mjs)给出了完整字段。客户端与独立服务端启动时自动扫描，过滤人数后按 `order`、ID 排序；改目录或清单后重启两端，不需要改白名单。
 
-## 阶段 07 验收记录
+每款游戏共用准备页。`goal` 是目标，`rules` 是规则文字（省略时显示 `hint`），`actionHints` 可按 `primary` / `secondary` 补充操作说明。场景可返回 `ready: Promise<void>` 和 `preview(dt,time)`；宿主等角色与场景都加载完成才允许开始，未声明演示时展示初始帧。`getCameraPose(aspect, preview)` 的第二个参数可用来给准备页留出文字空间。演示不能改动正式开局状态。
 
-- **已通过**：Vite 与 Node 的三款清单、2 至 8 人筛选及范围外排除、默认时长与输入声明、双人同种子初始状态一致。公共运行代码未发现按三款 ID 分派玩法的分支。
-- **已通过**：单机桌面 1 真人加 1 AI，固定随机缩短行走，真实完成整轮、小游戏、发奖，核对第 2 轮存档顺序和首位玩家。手机横屏模拟 4 人纯小游戏前两局操作、奖励并进入第 3 局。第 3 局拾取、结算及轮回第 1 款复用阶段 06 的[桌面](../src/minigames/plugins/crystal_collect/verification/desktop.png)、[横屏](../src/minigames/plugins/crystal_collect/verification/landscape.png)和[结算](../src/minigames/plugins/crystal_collect/verification/result.png)记录。
-- **已通过**：浏览器中同一隔离宿主按三款顺序各短跑 60 帧，循环两遍。每次退出后四类输入监听恢复基线、角色和场地脱离；每轮跟踪的几何体、材质和实例对象分别为 12、26、29 个，均只释放一次。该口径不含贴图。
-- **已通过**：一次本机双浏览器、真实 Colyseus WebSocket 联调。仅在测试服务端定位到第 3 款开始前，时长覆盖为 8 秒。双方键盘操作均产生权威拾取，480 帧后得分 3、1，钥匙奖励 15、10，各得一件道具；两端结果与服务端一致，重发结果快照并返回棋盘后无重复奖励。
-- **未验证**：手机真机、跨设备或弱网、3 至 8 人真实联机、联机完整比赛、生产构建及全量回归。双端清单检查、浏览器横屏模拟和真实双人联调是不同层次的证据。
-- **仍有风险**：两轮资源计数不能排除长局内存或显存增长；联机定向用例跳过前两轮，不覆盖自然轮换至第 3 款的耗时、长局断线恢复和正式 30 秒联机表现。改变插件顺序或人数限制时，应复核依赖固定局号的测试。
+计分模式同分同名次，例如 8、8、7、6 分排 1、1、3、4。宿主按 `人数 - 名次 + 1` 发钥匙，除末名外每人一个道具；并列末名都不领道具，全员同分则按并列冠军发奖。并列者先排存活者，再按淘汰时间由晚到早，完全相同按初始席位排序，得到唯一的下一轮行动顺序。
+
+### 编写模拟
+
+- `createMinigame({ id, players, durationSec, seed, random })` 返回可序列化的初始状态。可用 [createRunnerState](../src/domain/minigame-simulation.mjs) 初始化人物，再添场地数据与分数。保留参赛 ID 和顺序。
+- `stepMinigame(state, inputs, random)` 每次只推进一个 **1/60 秒** 逻辑帧。用 [advanceTimer、moveRunner、frameIntent](../src/domain/minigame-gameplay.mjs) 处理时间、基本跑跳和输入；碰撞、地板与箱子规则由插件决定。先为全员决定输入，再更新场地或评估同帧争抢。不要依赖真实时钟、Three.js 或 `Math.random()`。有随机结果就使用宿主传入的流。
+- AI 仅为 `player.ai` 座位生成和真人同样的意图。联机以服务端状态为准，每约 100 毫秒提交移动和两个动作字段，主动作是按下脉冲。新玩法优先选择能用这个协议表达的动作，避免依赖本地瞄准数据或精确逐帧点击。
+- 先处理最后一帧的得分和淘汰，再调用 [finishMinigame(state, scoring)](../src/domain/minigame-simulation.mjs)。已结束再次步进返回 `false`。奖励、统计和下一轮顺序由宿主处理；插件只交付参赛者名次。
+
+### 编写表现
+
+在 [SDK](../src/minigames/sdk.ts) 的 `definePresentation(ctx => ...)` 中生成地面和角色。将场地挂到 `ctx.root`，角色用 `ctx.spawnCharacter(id)`。在 `present(dt, time, frame)` 中按 `frame.state` 更新角色、箱子和动画；需要显示本机玩家位置时提供 `getPlayerPosition`。也可以参照 [runnerPresentation](../src/minigames/kit/runnerPresentation.ts) 复用角色动作。
+
+规则事件可以在模拟状态中保留有编号的短期记录，客户端按编号播放一次音效或特效。用 `ctx.sfx()` 播放音效、`ctx.random()` 做视觉变化。用 `ctx.signal` 和 `ctx.onDispose` 管理监听、异步工作和自建资源。共享角色、场地根节点内的几何体和材质由宿主释放，不要释放共享贴图。
+
+## 在哪里试玩
+
+1. 用 `npm run dev` 启动客户端，打开本机页面：单机 → 加一个 AI → 仅限迷你游戏 → 设为 1 局。这样可以跳过棋盘切换，集中看手感。之后用 2 局检查结算和下一局；再检查退出后能重新进入。
+2. 在插件目录写纯规则测试，用 `node --test src/minigames/plugins/<id>/<测试文件>.test.mjs` 单独运行。覆盖固定种子、平局、最后一帧、超时和人数边界。运行 `npm run check` 检查内核回归和生产构建。
+3. 再启动 `npm run server`，两个独立窗口加入同一个大厅、各自入座。由房主开棋盘比赛并玩完首轮，检查操作、双方看到的结果、奖励和下一轮顺序。移动端先用横屏模拟检查布局，再用真机验收。
+
+只改画面时，先固定规则和种子，比较相同情境下的可读性、镜头和反馈；只调规则时，先在灰盒做验证。内核测试中的合成玩法不参与游戏轮换。旧玩法代码可从 Git 历史查看。

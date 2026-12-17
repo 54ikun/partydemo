@@ -6,15 +6,14 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as THREE from 'three';
 import * as simulation from '../src/domain/minigame-simulation.mjs';
-import * as cannon_circle from '../src/minigames/plugins/cannon_circle/simulation.mjs';
-import * as breaking_blocks from '../src/minigames/plugins/breaking_blocks/simulation.mjs';
+import { fixtureCatalog, fixtureManifest } from './fixtures/minigame.mjs';
 import * as ranking from '../src/domain/minigame-ranking.mjs';
 import { withLoadDeadline } from '../src/domain/asset-load.mjs';
 
 const { MINIGAME_STEP: dt, createMinigameRuntime, SERVER_MAX_STEPS } = simulation;
-const plugins = { cannon_circle, breaking_blocks };
+const rules = fixtureCatalog[0].simulation;
 const players = [{ id: 0, isHuman: true }, { id: 1, isHuman: false }];
-const context = { id: 'breaking_blocks', seed: 731, durationSec: 3, players };
+const context = { id: fixtureManifest.id, seed: 731, durationSec: 3, players };
 const read = path => readFileSync(new URL('../src/minigames/' + path, import.meta.url), 'utf8');
 
 // Use the real host, input, adapter and scene code, without a browser, renderer or asset downloads.
@@ -33,11 +32,6 @@ function load(path, deps, window) {
   return exports;
 }
 const kit = load('kit/simulation.ts', { '../../domain/minigame-simulation.mjs': simulation });
-const viewDeps = {
-  three: THREE, '../../sdk': load('sdk.ts', {}),
-  '../../kit/runner': load('kit/runner.ts', {}),
-  '../../kit/runnerPresentation': load('kit/runnerPresentation.ts', { '../../game/characterMotions': { LAND_TIME: .15 } }),
-};
 function fixture(factory, ready = Promise.resolve()) {
   const window = new EventTarget();
   const released = [], results = [], errors = [];
@@ -57,9 +51,9 @@ function fixture(factory, ready = Promise.resolve()) {
     '../game/sound': { sound: { cannonFire() {}, hit() {}, explosion() {} } },
     './kit/simulation': kit, './input': load('input.ts', {}, window),
     './registry': {
-      getMinigameManifest: id => JSON.parse(read('plugins/' + id + '/manifest.json')),
+      getMinigameManifest: () => fixtureManifest,
       getLoadedMinigame: () => factory,
-      getLoadedSimulation: id => plugins[id],
+      getLoadedSimulation: () => rules,
     },
   }, window);
   const host = new MinigameHost(new THREE.Scene());
@@ -70,22 +64,23 @@ function fixture(factory, ready = Promise.resolve()) {
   return { host, start, released, results, errors, listeners };
 }
 
-for (const id of Object.keys(plugins)) {
-  test('阶段02 ' + id + '：逐帧输入两次，真实场景消耗额外特效随机不影响关键帧和结果', async () => {
-    const createView = load('plugins/' + id + '/session.ts', viewDeps).default;
+test('逐帧输入两次，客户端表现消耗额外随机数不影响关键帧和结果', async () => {
     const run = async extra => {
       const frames = [], events = [];
       const env = fixture(ctx => {
-        const view = createView(ctx);
-        return { ...view, present(delta, time, frame) {
+        const actors = ctx.players.map(player => ctx.spawnCharacter(player.id));
+        return { present(delta, time, frame) {
           for (let i = 0; i < extra; i++) ctx.random();
-          view.present(delta, time, frame);
+          actors.forEach((actor, index) => {
+            const { x, y, z } = frame.state.players[index];
+            actor.root.position.set(x, y, z);
+          });
           if ([1, 30, 60, 90].includes(frame.state.tick) || frame.state.ended) frames.push(frame.state);
           events.push(...frame.events);
         } };
       });
       const { host, start, results, errors, released, listeners } = env;
-      start({}, id);
+      start();
       host.update(2, 0);
       assert.equal(host.beginPlay(), false);
       await host.ready();
@@ -101,7 +96,6 @@ for (const id of Object.keys(plugins)) {
       assert.equal(results.length, 1);
       assert.equal(results[0].length, 2);
       assert.equal(events.filter(e => e.type === 'ended').length, 1);
-      if (id === 'breaking_blocks') assert.equal(events.filter(e => e.type === 'eliminated').length, 1);
       assert.deepEqual(frames.slice(0, 3).map(f => f.tick), [1, 30, 60]);
       assert.equal(frames.at(-1).ended, true);
       assert.equal(listeners(), 0);
@@ -110,8 +104,7 @@ for (const id of Object.keys(plugins)) {
       return structuredClone({ frames, results, events });
     };
     assert.deepEqual(await run(0), await run(7));
-  });
-}
+});
 
 test('阶段03 帧间短按、连续点按、长按和松开分别按逻辑帧消费，补步不重复', () => {
   const window = new EventTarget();
@@ -119,11 +112,11 @@ test('阶段03 帧间短按、连续点按、长按和松开分别按逻辑帧�
   const input = new LocalMinigameInput();
   input.setActive(true, { inputLayout: 'move_actions', actions: { primary: '跳跃', secondary: '防御' } });
   const samples = [];
-  const driver = kit.simulationDriver({ ...context, finish: assert.fail }, 'cannon_circle', {
-    createMinigame: cannon_circle.createMinigame,
+  const driver = kit.simulationDriver({ ...context, finish: assert.fail }, context.id, {
+    createMinigame: rules.createMinigame,
     stepMinigame(state, intents, random) {
       samples.push(intents.get(0));
-      return cannon_circle.stepMinigame(state, intents, random);
+      return rules.stepMinigame(state, intents, random);
     },
   });
   const advance = seconds => driver(seconds, () => new Map([[0, input.read()]]));
@@ -181,7 +174,7 @@ test('阶段03 取消、失焦、切换清键；单动作和纯移动布局不�
 });
 
 test('阶段03 联机每100ms仅发送旧四字段，长按一次脉冲、短按不遗漏', async () => {
-  const state = breaking_blocks.createMinigame(context);
+  const state = rules.createMinigame(context);
   const sent = [];
   const { host, start } = fixture(() => ({ present() {} }));
   start({ authority: () => state, sendInput: frame => sent.push(frame) });
@@ -206,7 +199,7 @@ test('阶段03 联机每100ms仅发送旧四字段，长按一次脉冲、短按
 
 test('阶段02 暂停不计时、补步封顶且不欠帧，超时按逻辑帧结束，停止幂等', () => {
   for (const limit of [3, SERVER_MAX_STEPS]) {
-    const runtime = createMinigameRuntime({ ...context, durationSec: .5 }, breaking_blocks, limit);
+    const runtime = createMinigameRuntime({ ...context, durationSec: .5 }, rules, limit);
     const step = seconds => runtime.advance(seconds, new Map(), new Set());
     assert.equal(step(dt / 2), 0);
     for (const delta of [0, -1, NaN, Infinity]) assert.equal(step(delta), 0);
@@ -218,7 +211,7 @@ test('阶段02 暂停不计时、补步封顶且不欠帧，超时按逻辑帧�
     assert.equal(runtime.state.ended, true);
     assert.equal(step(10), 0);
   }
-  const cancelled = createMinigameRuntime(context, breaking_blocks);
+  const cancelled = createMinigameRuntime(context, rules);
   cancelled.stop(); cancelled.stop();
   assert.equal(cancelled.advance(1, new Map(), new Set()), 0);
   assert.equal(cancelled.state.ended, false);
@@ -258,6 +251,31 @@ test('阶段02 中途退出隔离旧回调，清理失败不影响其他资源�
   assert.equal(results.length, 0);
   host.dispose();
   assert.equal(listeners(), 0);
+});
+
+test('场地与角色都就绪才进入演示，预览不消耗逻辑帧或输入', async () => {
+  const assets = Promise.withResolvers();
+  let preview = 0;
+  const ticks = [];
+  const { host, start, listeners } = fixture(() => ({
+    ready: assets.promise,
+    preview() { preview++; },
+    present(_dt, _time, frame) { ticks.push(frame.state.tick); },
+  }));
+  start();
+  const ready = host.ready();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.beginPlay(), false);
+  assets.resolve();
+  await ready;
+  for (let i=0; i<150; i++) host.update(.05,i*.05);
+  assert.equal(preview,150);
+  assert.equal(host.getTimeLeft(),context.durationSec);
+  assert.equal(listeners(),0);
+  assert.equal(host.beginPlay(),true);
+  host.update(dt,8);
+  assert.deepEqual(ticks,[1]);
+  host.dispose();
 });
 
 test('阶段02 旧版会话重复结束只采纳首次请求且完成回调至多一次', async () => {
@@ -334,7 +352,7 @@ test('阶段02 加载期间退出后旧 ready 立即失效，迟到角色不影�
 });
 
 test('阶段02 联机只投影，重复快照只产生一次事件，没有客户端结算或状态回写', async () => {
-  const state = breaking_blocks.createMinigame(context);
+  const state = rules.createMinigame(context);
   const events = [], sent = [];
   let phase = 'intro';
   const { host, start, results, listeners, errors } = fixture(() => ({

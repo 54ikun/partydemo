@@ -31,6 +31,7 @@ export function registerMinigame(source: LegacyManifest, load: () => Promise<Min
 const manifestModules = import.meta.glob<LegacyManifest>('./plugins/*/manifest.ts', { eager: true, import: 'default' });
 const sessionModules = import.meta.glob<MinigameFactory>('./plugins/*/session.ts', { import: 'default' });
 const simulationModules = import.meta.glob<SimulationRules>('./plugins/*/simulation.mjs');
+const covers = import.meta.glob<string>('./plugins/*/practice.webp', { eager: true, query: '?url', import: 'default' });
 
 for (const manifest of catalog) {
   const load = sessionModules[`./plugins/${manifest.id}/session.ts`];
@@ -59,6 +60,15 @@ export function listMinigames(playerCount?: number, scope: 'local' | 'shared' = 
     .filter(m => scope === 'local' || sharedIds.has(m.id))
     .filter((m) => m.enabled && !failed.has(m.id) && supportsPlayers(m, playerCount))
     .sort(compareManifests);
+}
+
+/** 单人练习是插件单独声明的本地玩法，不参与正式人数筛选。 */
+export function listPracticeGames(): MinigameManifest[] {
+  return listMinigames(undefined, 'shared').filter(m => m.practice);
+}
+
+export function practiceCover(id: string): string | undefined {
+  return covers[`./plugins/${id}/practice.webp`];
 }
 
 /** 进局前预载会话代码，使回合末开场无需等待网络。单个插件加载失败只将其移出轮换。 */

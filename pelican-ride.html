@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang='zh-CN'>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>
+  <meta name='theme-color' content='#a4e1ea'>
+  <title>海风骑行 · 骑自行车的鹈鹕</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #a4e1ea; }
+    #ride { display: block; width: 100%; height: 100%; user-select: none; }
+    .ink { stroke: #192f40; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+    .fine { stroke: #192f40; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .round { stroke-linecap: round; stroke-linejoin: round; }
+    .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+</head>
+<body>
+<svg id='ride' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'
+     preserveAspectRatio='xMidYMid slice' role='img' aria-labelledby='title description'>
+  <title id='title'>海风骑行</title>
+  <desc id='description'>一只戴蓝色骑行帽、系红围巾的白鹈鹕，蹬着红色自行车沿海岸向右骑去。远处有灯塔和帆船。点击或按空格键暂停和继续。</desc>
+  <defs>
+    <linearGradient id='sky' x2='0' y2='1'>
+      <stop stop-color='#7bcfe4'/><stop offset='.53' stop-color='#ade7ed'/><stop offset='1' stop-color='#fffae1'/>
+    </linearGradient>
+    <linearGradient id='sea' x2='0' y2='1'>
+      <stop stop-color='#4aafc2'/><stop offset='.55' stop-color='#5dcccd'/><stop offset='1' stop-color='#a4e8cf'/>
+    </linearGradient>
+    <linearGradient id='sand' x2='0' y2='1'>
+      <stop stop-color='#f5ce96'/><stop offset='.32' stop-color='#ffe2ac'/><stop offset='1' stop-color='#f2bb80'/>
+    </linearGradient>
+    <linearGradient id='sunlight' x2='0' y2='1'>
+      <stop stop-color='#fff9c6'/><stop offset='1' stop-color='#ffe68b'/>
+    </linearGradient>
+    <linearGradient id='bill' x2='.15' y2='1'>
+      <stop stop-color='#ffdf61'/><stop offset='1' stop-color='#ffab2e'/>
+    </linearGradient>
+    <linearGradient id='pouch' x2='.2' y2='1'>
+      <stop stop-color='#ff9646'/><stop offset='.65' stop-color='#ffb743'/><stop offset='1' stop-color='#ff784e'/>
+    </linearGradient>
+    <linearGradient id='feather' x2='.22' y2='1'>
+      <stop stop-color='#fffef5'/><stop offset='.72' stop-color='#fffcf0'/><stop offset='1' stop-color='#e1edea'/>
+    </linearGradient>
+
+    <g id='cloud'>
+      <path fill='#fffdf0' d='M0 0Q3-12 34-13Q44-39 77-33C83-69 117-89 150-75Q172-67 179-44C214-56 232-41 242-20Q273-24 280-7Q309-7 313 0Z'/>
+      <path fill='#e4f5ee' d='M41 0Q61-18 92-13Q106-44 151-33Q169-28 176-14Q204-25 229-7L258 0Z'/>
+      <path class='line' d='M-33 0H18M198 11H283M322 0H345' stroke='#fffdf0' stroke-width='5'/>
+    </g>
+    <g id='clouds'>
+      <use href='#cloud' transform='translate(35 37) scale(.92)'/>
+      <use href='#cloud' transform='translate(492 -70) scale(.45)'/>
+      <use href='#cloud' transform='translate(957 40) scale(.58)'/>
+      <use href='#cloud' transform='translate(1261 -37) scale(1.15)'/>
+      <path class='line' stroke='#fffeed' stroke-width='5' d='M347 9h66m14 0h12M824-22h85m18 0h17M1160 54h81'/>
+    </g>
+    <g id='low-clouds' fill='#fffef1'>
+      <path d='M0 0Q6-8 44-10Q52-29 79-26Q110-85 182-63Q208-55 217-35Q258-47 275-14Q313-17 325 0ZM380 0Q387-7 442-11C456-43 495-47 529-27Q560-47 585-15Q621-17 641 0Z'/>
+      <path class='line' d='M-25 2H327M347 2H680M701 2h60' stroke='#fffef1' stroke-width='5'/>
+    </g>
+    <path id='gull' class='line' stroke='#3c7484' stroke-width='4.5' d='M-32-9Q-14-12 0 3Q10-14 29-16'/>
+    <g id='cliffs'>
+      <path fill='#a1d4d3' d='M0 1V-44L60-60L98-56L149-83L203-99L234-95L263-78L309-73L351-50L418-39L479-14L582 1L748 1L811-14L865-34L938-41L970-55L1012-58L1089-82L1142-89L1210-72L1253-70L1316-35L1392-31L1440-44V1Z'/>
+      <path fill='#83bfc2' d='M0 1V-17L42-31L121-44L174-43L213-55L271-43L292-31L358-27L402-9L470 1H893L983-24L1038-20L1096-35L1179-50L1247-39L1301-17L1344-24L1380-22L1440-17V1Z'/>
+      <path fill='#69adb3' d='M0 0L64-10L133-9L196-27L251-18L298-18L371 0ZM1093 0L1195-17L1258-12L1303-14L1406 0Z'/>
+    </g>
+    <g id='headland' class='round'>
+      <path fill='#478d91' d='M-373 1L-341-31L-253-38L-224-53L-186-57L-148-43L-104-41L-67-56L25-57L65-44L79-31L119-28L135-15L166-14L189 1Z'/>
+      <path fill='#31788a' d='M-275-1L-191-34L-141-29L-134-21L-94-31L-61-22L-44-43L-5-45L-14-22L0-12L21-30L51-26L59-16L91-14L112 1Z'/>
+      <path fill='#71aa78' d='M-228-49L-194-59L-153-49L-122-44Q-118-60-101-55Q-93-64-78-54L-42-65L23-62L63-48L75-34L41-41L29-46L-12-48L-42-42L-63-43L-83-35L-126-37L-169-43Z'/>
+      <path fill='#b5ce7d' d='M-79-54L-39-65L20-63L53-52L26-53L-6-57L-46-55Z'/>
+      <g stroke='#356679' stroke-width='3'>
+        <path fill='#fff5d5' d='M-75-92H-34V-61H-75Z'/>
+        <path fill='#ef7353' d='M-82-88L-69-106H-35L-27-88Z'/>
+        <path fill='#387480' stroke='none' d='M-68-81h8v9h-8zm16 0h9v18h-9z'/>
+        <path fill='#fffbe2' d='M-27-60L-15-163H15L27-60Z'/>
+        <path fill='#e9674e' stroke='none' d='M-17-143H17L20-117H-20ZM-23-94H23L26-68H-26Z'/>
+        <path fill='#244e6c' opacity='.19' stroke='none' d='M-15-161H-3L-7-60H-26Z'/>
+        <path fill='#396879' d='M-23-164H23L17-154H-17Z'/>
+        <path fill='none' d='M-23-164V-177H23V-164M-16-176V-164M16-176V-164'/>
+        <path fill='#ffdb74' d='M-11-165V-190H11V-165Z'/>
+        <path fill='#ef7053' d='M-17-189Q0-214 17-189Z'/>
+        <path d='M0-201V-209M0-136V-130M0-108V-102M0-82V-70' stroke-width='5'/>
+      </g>
+      <path d='M-137-43V-76m0 3l-24 7 24 4' fill='#fa7353' stroke='#427580' stroke-width='2.5'/>
+      <path fill='#4a9093' d='M-222-40L-190-46L-176-26L-132-30L-122-14L-191 0L-271-8ZM136-3L158-18L183-17L201-2ZM208 2L229-7L238 2Z'/>
+      <path stroke='#e1f9eb' stroke-width='4' class='line' d='M-312 2h435m26 1h90m-198 10h102m24 1h19'/>
+    </g>
+    <g id='boat' class='round'>
+      <path fill='#388799' opacity='.55' d='M-52 5Q0-1 62 4L30 9H-35Z'/>
+      <path stroke='#346779' stroke-width='3' d='M-4-9V-104'/>
+      <path fill='#fffcdf' d='M-10-94Q-46-49-48-19L-10-24ZM1-86L3-24L43-19Q18-48 1-86Z'/>
+      <path fill='#ff7953' d='M-10-86V-63L-32-59Q-24-72-10-86ZM-5-103L-30-97L-5-92Z'/>
+      <path fill='#315e77' d='M-55-14H55Q43 3 24 3H-32Q-46 2-55-14Z'/>
+      <path stroke='#fff9d9' stroke-width='3' class='line' d='M-48-10H45M-75 3h52m41-1h49m-79 12h34'/>
+    </g>
+    <g id='wavelets' class='line' stroke-width='4' stroke='#ecfff2'>
+      <path d='M2 8h60m15 0h16m63 5h85m44-10h22m79 6h58M35 35h27m27-5h15m28 9h40m86-16h89m15 0h12m-5 22h33m74-7h34'/>
+      <path stroke='#288fa9' opacity='.62' d='M0 20h19m51 28h60m50-21h31m4 22h79m29-12h19m81-10h64m12 26h12'/>
+    </g>
+    <pattern id='ripples' width='528' height='112' patternUnits='userSpaceOnUse'>
+      <use href='#wavelets'/>
+      <use href='#wavelets' transform='translate(528 56) scale(-1 1)'/>
+    </pattern>
+    <g id='coastline'>
+      <path fill='#e4f9de' d='M0 612Q75 620 150 610T300 610T450 610T600 612V664H0Z'/>
+      <path fill='#fffced' d='M0 628Q100 615 192 626T368 625T520 624L600 628V655H0Z'/>
+      <path class='line' stroke='#f4fff3' stroke-width='5' d='M46 596h76m17 0h16m98 13h66m101-19h36m37 0h89'/>
+    </g>
+    <g id='curb'>
+      <path fill='#fff4cc' d='M0 641H480V655H0Z'/>
+      <path fill='#d2a36f' d='M0 655H480V670H0Z'/>
+      <path fill='#b7835c' d='M0 668H480V673H0Z'/>
+      <path fill='#e8c186' d='M3 657H211L190 662H3ZM248 654L259 641H264L254 654Z'/>
+      <path fill='#aa815f' d='M249 655H254V669H249Z'/>
+      <path fill='#fffbe0' d='M0 642H480V646H0Z'/>
+    </g>
+    <g id='road-markings' class='line'>
+      <path stroke='#d3985e' stroke-width='4' opacity='.51' d='M33 741h47m53-39h17m32 0h68m56 56h15m18 0h31m118-61h75m20 0h14M9 798h15m417-4h86m-363 57h95m-23-72h14m297-44h54m-55 112h16'/>
+      <path stroke='#fff1c8' stroke-width='5' d='M22 708h68m252 18h42m-256 53h25m292-23h65m110 33h37M31 837h92m243 14h61'/>
+      <path stroke='#fffae2' stroke-width='12' stroke-linecap='butt' d='M15 815H287M375 815H647'/>
+    </g>
+    <g id='bloom'>
+      <path fill='#fff8d9' d='M0-3C-17-28 17-28 0-3C21-26 31 4 3 0C28 15 5 32 2 4C-6 32-27 10-3 1C-32 3-20-21 0-3Z'/>
+      <circle r='5.8' fill='#f5a631'/>
+    </g>
+    <g id='grass'>
+      <path fill='#277f78' d='M-152 25Q-156-13-186-40Q-143-31-124-4Q-148-42-126-68Q-104-53-97-7Q-94-51-63-51Q-50-43-70-8Q-34-40-19-64Q-10-45-27-17Q-2-44 25-35L4 1Q54-44 89-24L62 16L135 26V99H-164Z'/>
+      <path fill='#58a86e' d='M-213 47Q-210-3-258-22Q-214-25-183-2Q-198-33-223-78Q-178-65-156-15Q-170-69-147-87Q-126-57-135-16Q-114-45-88-47Q-86-20-117 8Q-65-17-42 5Q-19-21 8-14Q11 0-8 15Q36-3 52 15Q95-6 120 19L206 55V119H-220Z'/>
+      <path fill='#96c95e' d='M-197 35Q-178 1-200-35Q-169-30-151 9Q-137-33-107-25Q-104-5-136 21Q-90 0-61 19L-78 32Q-29 14 21 33Q37 16 60 19L74 39Q142 24 179 66H-194Z'/>
+      <path class='line' stroke='#438553' stroke-width='4' d='M-51 29Q-57-15-43-56M-90 21Q-90-35-108-64M-2 36Q-2 5 22-20'/>
+      <use href='#bloom' transform='translate(-43 -55) rotate(22) scale(.86)'/>
+      <use href='#bloom' transform='translate(-108 -64) rotate(-15) scale(.64)'/>
+      <use href='#bloom' transform='translate(22 -20) scale(.62)'/>
+    </g>
+    <g id='verge'>
+      <path fill='#54a776' d='M0 42Q78 11 150 33T333 40Q409 17 459 32T635 40Q781 19 870 48T1092 35Q1185 13 1278 24L1440 42V300H0Z'/>
+      <use href='#grass' transform='translate(158 1)'/>
+      <use href='#grass' transform='translate(439 32) scale(.66)'/>
+      <use href='#grass' transform='translate(926 37) scale(-.8 .8)'/>
+      <use href='#grass' transform='translate(1292 9) scale(-1.1 1.1)'/>
+    </g>
+    <g id='tire' fill='none'>
+      <circle r='120' stroke='#182d3b' stroke-width='24'/>
+      <circle r='124' stroke='#324959' stroke-width='8'/>
+      <circle r='115' stroke='#fff2c7' stroke-width='7'/>
+      <circle r='109' stroke='#273e4d' stroke-width='5'/>
+      <circle r='108' stroke='#c2d9d7' stroke-width='2'/>
+      <path class='line' stroke='#668291' stroke-width='3' d='M-125-15A126 126 0 0 1-70-105M-59-111A126 126 0 0 1-43-118M90 88A126 126 0 0 1 61 110'/>
+    </g>
+    <g id='spokes'>
+      <g stroke='#37576a' stroke-width='2.4' opacity='.86'>
+        <path id='cross' d='M-107 0H107M0-107V107M-76-76L76 76M-76 76L76-76'/>
+        <use href='#cross' transform='rotate(22.5)'/>
+      </g>
+      <path class='fine' d='M0 105V96'/>
+      <rect x='-7' y='-90' width='14' height='23' rx='5' fill='#ffbc43' stroke='#243d4e' stroke-width='3'/>
+      <path d='M-2-84v8' stroke='#fff0ac' stroke-width='4' stroke-linecap='round'/>
+      <path d='M85 77A115 115 0 0 1 70 91' fill='none' stroke='#e0ab77' stroke-width='6'/>
+    </g>
+    <g id='axle'>
+      <circle r='13' fill='#a7bec2' stroke='#192f40' stroke-width='5'/>
+      <circle r='6.5' fill='#233c50'/>
+      <circle cy='-1' r='3.5' fill='#fffbe1'/>
+    </g>
+    <g id='crank' class='line'>
+      <path d='M0 0H56' stroke='#192f40' stroke-width='17'/>
+      <path d='M0 0H56' stroke='#b2cad0' stroke-width='8'/>
+      <path d='M8-2H48' stroke='#f5fbef' stroke-width='2.5'/>
+    </g>
+    <g id='pedal'>
+      <rect x='-29' y='-4' width='58' height='14' rx='5' fill='#23374a' stroke='#192f40' stroke-width='4'/>
+      <path stroke='#ffb241' stroke-width='5' d='M-23 3H-8M8 3H23'/>
+      <circle cy='3' r='3.5' fill='#d6e6e0'/>
+    </g>
+    <g id='webbed-foot' class='round'>
+      <path d='M-35-29Q-40-18-33-9Q-30-4-18-4H40Q52-4 52-11Q52-17 41-19Q44-28 32-29Q29-38 13-32L-12-24L-16-29' fill='currentColor' stroke='#192f40' stroke-width='5.5'/>
+      <path fill='#de662d' d='M-32-20Q-27-14-15-14H24L44-11L40-7H-24Q-34-10-32-20Z'/>
+      <path class='line' stroke='#b45025' stroke-width='3' d='M41-19Q32-21 17-19M32-29Q25-29 9-23'/>
+      <path class='line' stroke='#ffdc6b' stroke-width='3.5' d='M-10-18L5-24'/>
+    </g>
+    <g id='cuff'>
+      <path fill='currentColor' stroke='#192f40' stroke-width='5.5' stroke-linejoin='round' d='M-16-28Q8-46 40-34Q60-29 78-11Q90 4 71 5Q81 23 61 20Q65 40 44 33Q12 32-13 21Z'/>
+      <path fill='#6f9da9' opacity='.24' d='M-7 2Q30 25 57 10L52 17L70 11Q66 19 57 16Q61 33 46 30Q7 29-10 18Z'/>
+    </g>
+    <path id='stays' d='M633 499L508 646H702'/>
+    <path id='tubes' d='M633 499L855 486M630 492L702 646L878 546M851 476L878 546'/>
+    <path id='fork' d='M878 546L904 618Q912 643 932 646'/>
+    <path id='chain' d='M506.3 624.06L699.14 609.11A37 37 0 1 1 699.14 682.89L506.3 667.94A22 22 0 0 1 506.3 624.06Z'/>
+    <path id='handlebar' d='M853 484L833 427Q824 407 856 405L882 403Q894 401 891 389'/>
+    <path id='mudguard' d='M-144 0A144 144 0 0 1 111-91'/>
+    <path id='hub-cutout' d='M-9-27Q0-31 9-27L5-14Q0-11-5-14Z'/>
+  </defs>
+
+  <rect id='sky-area' x='-8000' y='-2400' width='18000' height='2900' fill='url(#sky)'/>
+  <g id='sun' transform='translate(1138 169)'>
+    <circle r='86' fill='url(#sunlight)'/>
+    <path class='line' stroke='#fff7c4' stroke-width='5' d='M0-105v-16M54-93l8-14M93-54l15-8M106 0h16M93 54l15 8M54 93l8 14M0 106v16M-54 93l-8 14M-93 54l-15 8M-106 0h-16M-93-54l-15-8M-54-93l-8-14'/>
+  </g>
+  <g id='high-sky' opacity='.89'><g id='cloud-band'/></g>
+  <g id='flock'>
+    <use href='#gull' transform='translate(0 0) rotate(6) scale(.9)'/>
+    <use href='#gull' transform='translate(86 -39) rotate(-6) scale(.63)'/>
+    <use href='#gull' transform='translate(151 5) rotate(10) scale(.45)'/>
+  </g>
+  <g id='horizon' transform='translate(0 460)'>
+    <g opacity='.88' transform='translate(0 -82)'><g id='haze-band'/></g>
+    <g id='cliff-band'/>
+    <rect id='water' x='-8000' y='0' width='18000' height='196' fill='url(#sea)'/>
+    <path d='M-8000 0H10000' stroke='#edfff0' stroke-width='4'/>
+    <g id='wave-band' opacity='.73'><rect id='water-lines' x='-8000' y='5' width='18000' height='188' fill='url(#ripples)'/></g>
+    <g id='island' transform='translate(181 0) scale(.9)'><use href='#headland'/></g>
+    <g id='reflection' class='line' stroke='#fffbc7' stroke-width='5' opacity='.88'>
+      <path d='M-62 4H75M-17 13h66m-143 9h27m26 2H7M18 35h38M-67 42h39m71 7h63M-88 60h73m-6 22h43m47-15h19M-5 94h53M-99 102h22m131 22h34m-124 10h43'/>
+    </g>
+    <g id='sail'><use href='#boat'/></g>
+    <g id='far-sail'><use href='#boat'/></g>
+  </g>
+  <g id='foam-band'/>
+  <rect id='road' x='-8000' y='652' width='18000' height='300' fill='url(#sand)'/>
+  <g id='curb-band'/>
+  <g id='road-band'/>
+  <g fill='#996248'>
+    <ellipse cx='720' cy='780' rx='333' ry='20' opacity='.18'/>
+    <ellipse cx='720' cy='779' rx='277' ry='11' opacity='.16'/>
+    <ellipse cx='508' cy='778' rx='53' ry='6' opacity='.6'/>
+    <ellipse cx='932' cy='778' rx='53' ry='6' opacity='.6'/>
+  </g>
+
+  <g transform='translate(508 646)'>
+    <use href='#tire'/>
+    <use id='back-wheel' href='#spokes'/>
+  </g>
+  <g transform='translate(932 646)'>
+    <use href='#tire'/>
+    <use id='front-wheel' href='#spokes'/>
+  </g>
+  <g id='far-leg' color='#eb882d'>
+    <use id='far-crank' href='#crank'/>
+    <g class='line'>
+      <path id='far-outline' stroke='#192f40' stroke-width='24'/>
+      <path id='far-shin' stroke='currentColor' stroke-width='13'/>
+    </g>
+    <use id='far-cuff' href='#cuff' color='#bdd5d8'/>
+    <g id='far-foot'><use href='#pedal'/><use href='#webbed-foot'/></g>
+  </g>
+
+  <g class='line'>
+    <path d='M365 639L508 646M425 532L508 646M932 646L807 583M932 646L1054 569' stroke='#273f50' stroke-width='4'/>
+    <g transform='translate(508 646) rotate(2)'>
+      <use href='#mudguard' stroke='#192f40' stroke-width='15'/>
+      <use href='#mudguard' stroke='#f64f43' stroke-width='7.5'/>
+      <path d='M-128-66A144 144 0 0 1-27-141' stroke='#ffab70' stroke-width='3'/>
+    </g>
+    <g transform='translate(932 646) rotate(23)'>
+      <use href='#mudguard' stroke='#192f40' stroke-width='15'/>
+      <use href='#mudguard' stroke='#f64f43' stroke-width='7.5'/>
+      <path d='M-93-110A144 144 0 0 1 46-136' stroke='#ffab70' stroke-width='3'/>
+    </g>
+    <path stroke='#192f40' stroke-width='19' d='M612 454L634 501'/>
+    <path stroke='#afc8cf' stroke-width='10' d='M612 454L634 501'/>
+    <use href='#handlebar' stroke='#192f40' stroke-width='20'/>
+    <use href='#handlebar' stroke='#afc8cf' stroke-width='10'/>
+    <path d='M839 431L851 464M844 410L875 407' stroke='#f3fff5' stroke-width='3'/>
+    <g stroke='#192f40'>
+      <use href='#stays' stroke-width='16'/><use href='#tubes' stroke-width='23'/><use href='#fork' stroke-width='20'/>
+    </g>
+    <g stroke='#ed483c'>
+      <use href='#stays' stroke-width='7'/><use href='#tubes' stroke-width='13'/><use href='#fork' stroke-width='10'/>
+    </g>
+    <path d='M658 493L839 482M715 634L861 551M644 510L695 619M883 551L906 615M522 625L614 517' stroke='#ff9971' stroke-width='3.2'/>
+    <path d='M825 488L812 489M808 489L802 489M840 568L823 578M818 581L812 585M666 568L657 550M654 544L651 538' stroke='#fff0b9' stroke-width='13' stroke-linecap='butt'/>
+  </g>
+
+  <g class='round' stroke='#192f40'>
+    <path d='M611 466L592 481L570 460M604 479L638 464' fill='none' stroke-width='5'/>
+    <path d='M563 445C585 435 614 447 657 449Q675 450 675 459Q675 465 661 466L609 467C581 478 545 472 551 454Q553 448 563 445Z' fill='#9e4c31' stroke-width='6'/>
+    <path d='M558 455Q562 446 596 448L653 454' fill='none' stroke='#e99556' stroke-width='6'/>
+    <circle cx='567' cy='462' r='3' fill='#ffdc84' stroke='none'/>
+    <path d='M617 493L637 484M839 478L862 469M864 549L891 539' stroke-width='13'/>
+    <path d='M617 493L637 484M839 478L862 469M864 549L891 539' stroke='#ffd889' stroke-width='5'/>
+    <path d='M852 494L871 488L878 508L861 515Z' fill='#ffc346' stroke-width='3.5'/>
+    <path d='M882 390C974 397 950 479 895 497Q870 505 878 539' stroke-width='4' fill='none'/>
+    <path d='M828 408L788 413M881 399H898' stroke-width='24'/>
+    <path d='M828 408L788 413M881 399H898' stroke='#aa5333' stroke-width='14'/>
+    <g transform='translate(869 398) rotate(-4)' stroke-width='4.5'>
+      <path d='M-6 0V-12H7V2' fill='#9dbaba'/>
+      <path d='M-17-7Q-17-29 0-29Q17-29 17-7Z' fill='#ffbd37'/>
+      <path d='M-20-7H20M0-30v-4M-16-14L-25-21' stroke-width='6'/>
+      <path d='M-8-16Q-6-22 0-22' stroke='#fff6bd' stroke-width='4' fill='none'/>
+    </g>
+    <g transform='translate(919 463) rotate(-7)' stroke-width='5'>
+      <path d='M-55 7H-22' stroke-width='9'/>
+      <path fill='#46637a' d='M-32 0Q-29-22 9-22V22Q-29 22-32 0Z'/>
+      <path d='M-21-5Q-14-13 0-13' stroke='#aecbd0' stroke-width='4' fill='none'/>
+      <ellipse cx='10' rx='12' ry='22' fill='#ffda62'/>
+      <path d='M10-12Q6-8 7 0' stroke='#fff9d4' stroke-width='5' fill='none'/>
+    </g>
+    <rect transform='translate(364 618) rotate(10)' x='-8' y='-13' width='16' height='26' rx='6' fill='#ff5540' stroke-width='4.5'/>
+  </g>
+  <g class='line'>
+    <use href='#chain' stroke='#192f40' stroke-width='10'/>
+    <use id='links' href='#chain' stroke='#94aeb2' stroke-width='4' stroke-dasharray='3 9'/>
+  </g>
+  <g transform='translate(508 646)'>
+    <circle r='20' fill='#597183' stroke='#192f40' stroke-width='5'/>
+    <use href='#axle'/>
+  </g>
+  <use href='#axle' x='932' y='646'/>
+  <g transform='translate(702 646)'>
+    <g id='chainring'>
+      <circle r='34' stroke='#192f40' stroke-width='6' fill='#b6cfd0'/>
+      <g fill='#223b4a'>
+        <use href='#hub-cutout'/><use href='#hub-cutout' transform='rotate(60)'/>
+        <use href='#hub-cutout' transform='rotate(120)'/><use href='#hub-cutout' transform='rotate(180)'/>
+        <use href='#hub-cutout' transform='rotate(240)'/><use href='#hub-cutout' transform='rotate(300)'/>
+      </g>
+    </g>
+    <circle r='11' fill='#ffca5b' stroke='#192f40' stroke-width='5'/>
+  </g>
+  <g id='near-leg' color='#ffac33'>
+    <use id='near-crank' href='#crank'/>
+    <circle cx='702' cy='646' r='6' fill='#f9eac6' stroke='#192f40' stroke-width='4'/>
+    <g class='line'>
+      <path id='near-outline' stroke='#192f40' stroke-width='25'/>
+      <path id='near-shin' stroke='currentColor' stroke-width='14'/>
+      <path id='shin-light' stroke='#ffe090' stroke-width='4'/>
+    </g>
+    <use id='near-cuff' href='#cuff' color='#fffdf1'/>
+    <g id='near-foot'><use href='#pedal'/><use href='#webbed-foot'/></g>
+  </g>
+
+  <g id='rider'>
+    <g id='tail'>
+      <path class='ink' fill='#23405a' d='M528 333Q481 294 401 293Q382 294 430 330Q375 315 391 335Q418 365 461 371Q424 372 437 383Q466 406 528 396Z'/>
+      <path fill='#426581' d='M409 301Q457 309 491 327Q448 324 409 301M405 335Q452 346 493 366Q441 362 405 335'/>
+      <path class='fine' d='M423 327Q438 334 465 342M456 371L481 371'/>
+    </g>
+    <g id='scarf-ends'>
+      <path id='lower-scarf' class='ink' fill='#c82e36'/>
+      <path id='scarf' class='ink' fill='#f84039'/>
+      <path id='scarf-shade' fill='#d72d32'/>
+      <path id='scarf-glint' class='line' stroke='#ff9064' stroke-width='5'/>
+      <path id='scarf-stripes' fill='#fff0c0'/>
+    </g>
+    <path class='ink' fill='url(#feather)' d='M665 255C639 286 586 281 535 296Q486 309 435 287Q403 275 425 306L455 333Q414 318 427 339Q445 363 480 375C493 416 561 459 645 453C705 451 756 429 772 392C784 365 762 334 751 309Q743 290 738 271Z'/>
+    <path fill='#c2dce0' d='M433 298Q453 314 518 321L499 349L473 340Q452 325 433 298M438 335Q460 349 509 355Q570 417 638 415L759 391C717 455 583 469 511 412Q486 390 483 373Q455 364 438 335'/>
+    <path fill='#a2c5d2' d='M492 370Q523 399 561 402Q620 435 709 428Q645 454 568 436Q518 421 492 370'/>
+    <path class='fine' d='M445 324L471 343M470 370L496 380'/>
+    <g id='head'>
+      <path class='ink' fill='url(#feather)' d='M642 280C659 248 630 221 660 176Q611 198 627 175Q642 154 672 144Q620 149 641 132Q674 109 717 108C762 98 801 128 807 182Q816 216 774 233Q744 248 743 283L703 295Z'/>
+      <path fill='#c6e1e3' d='M640 170Q656 156 680 153Q696 147 711 150Q671 174 670 205Q670 221 681 240L677 218Q687 247 718 258L714 279L651 275Q658 256 653 230Q646 201 668 169L651 175Q645 177 632 180Z'/>
+      <path class='fine' d='M646 182Q659 176 667 168M663 145Q674 143 685 138'/>
+      <path class='line' stroke='#86afbf' stroke-width='3.5' d='M666 209q-1 11 4 18m6 6q3 8 12 13'/>
+
+      <g id='cap'>
+        <path fill='#91b4bd' opacity='.45' d='M660 135Q726 119 787 129L798 145Q742 132 661 157Z'/>
+        <ellipse class='ink' cx='714' cy='71' rx='12' ry='8' fill='#f34e3e' transform='rotate(-11 714 71)'/>
+        <path class='ink' fill='#24628b' d='M649 140C640 106 661 79 710 73Q767 65 790 114L754 126L687 136Z'/>
+        <path fill='#3787b7' d='M658 123Q669 84 714 77Q759 72 781 110Q720 106 658 123Z'/>
+        <path class='line' stroke='#194767' stroke-width='3.5' d='M705 77Q673 95 672 128M719 76Q738 89 742 120'/>
+        <path fill='#ffeabb' d='M700 78L717 76Q697 94 696 127L678 131Q680 97 700 78Z'/>
+        <path fill='#f45a43' d='M706 77L711 77Q689 98 690 128L684 129Q687 98 706 77Z'/>
+        <path class='ink' fill='#234b70' d='M647 132Q712 110 786 112Q818 100 839 109Q846 115 833 122Q795 138 757 128Q699 129 652 145Z'/>
+        <path class='line' stroke='#6cafd2' stroke-width='4' d='M659 135Q705 121 758 120M789 119Q813 111 828 114'/>
+        <circle cx='756' cy='98' r='4.5' fill='#193954'/>
+      </g>
+
+      <ellipse cx='709' cy='213' rx='22' ry='13' fill='#ffb396' transform='rotate(8 709 213)'/>
+      <path class='line' stroke='#e87f6b' stroke-width='3.5' d='M701 209l-3 6m13-5-3 6m14-5-3 6'/>
+      <path class='line' stroke='#192f40' stroke-width='6' d='M730 149Q741 137 756 144'/>
+      <g transform='translate(756 177)'>
+        <g id='eye'>
+          <ellipse rx='20' ry='23' fill='#fff' stroke='#192f40' stroke-width='5.5'/>
+          <ellipse cx='7' cy='2' rx='12' ry='15' fill='#152c3e'/>
+          <circle cx='10' cy='-5' r='4.6' fill='#fff'/>
+          <circle cx='3' cy='7' r='2.3' fill='#94deec'/>
+        </g>
+        <path id='eyelid' class='line' stroke='#192f40' stroke-width='5.5' d='M-17 2Q0-10 17 1' opacity='0'/>
+      </g>
+
+      <path class='ink' fill='url(#pouch)' d='M751 215C765 275 780 320 834 332C908 349 994 269 1063 245L1051 227L831 206Z'/>
+      <path fill='#f87549' d='M759 227Q822 244 1054 239L1023 259C946 265 820 252 788 240Q778 259 788 286Q771 266 759 227Z'/>
+      <path fill='#ffda64' d='M803 257C845 267 917 260 978 261Q894 314 850 309Q810 304 803 257Z'/>
+      <path fill='#ff9352' d='M768 250Q806 354 925 304Q864 341 817 322Q784 311 768 250Z'/>
+      <path class='line' stroke='#d46535' stroke-width='3.5' d='M784 264Q792 291 819 305M797 265Q808 286 825 292'/>
+      <path class='line' stroke='#fff8bd' stroke-width='5' d='M927 282l15-7m12-6 5-2'/>
+      <path class='ink' fill='url(#bill)' d='M750 215Q767 218 781 196Q789 181 806 182C843 187 889 202 954 207L1053 216Q1088 219 1084 246Q1083 260 1070 268L1062 248Q1046 238 1017 239C933 236 789 246 750 215Z'/>
+      <path fill='#ff853a' d='M1045 219Q1086 217 1080 247Q1079 254 1072 261L1065 246Q1062 241 1048 238Q1063 235 1045 219Z'/>
+      <path class='line' stroke='#fff298' stroke-width='6.5' d='M827 195Q891 210 967 216L1014 220M1028 221l8 .5'/>
+      <path class='line' stroke='#a45c27' stroke-width='5' d='M797 204q6-5 14-2'/>
+      <path class='line' stroke='#192f40' stroke-width='5' d='M742 223Q743 214 756 211'/>
+      <path class='line' stroke='#bf5c36' stroke-width='3' d='M1059 226Q1066 230 1063 237'/>
+    </g>
+
+    <g id='knot'>
+      <path class='ink' fill='#f84138' d='M643 249C662 257 702 271 743 259Q755 258 755 276Q758 284 750 293Q703 311 641 280Z'/>
+      <path fill='#bf2731' d='M650 267Q692 289 752 277L748 290Q705 305 651 281Z'/>
+      <path class='line' stroke='#ff9671' stroke-width='5' d='M666 264Q694 275 717 272M728 271l12-2'/>
+      <path class='fine' d='M706 291Q739 287 748 279'/>
+      <path class='ink' fill='#ed3836' d='M643 247Q663 248 663 264Q657 286 639 294Q616 289 615 272Q616 254 643 247Z'/>
+      <path class='line' stroke='#ff9366' stroke-width='6' d='M627 270Q629 260 644 256'/>
+      <path class='line' stroke='#bc2030' stroke-width='6' d='M638 284Q648 278 653 269'/>
+    </g>
+
+    <g id='wing'>
+      <path fill='#84abba' opacity='.47' d='M525 368Q581 398 768 393L754 417Q681 437 598 430Q538 421 525 368Z'/>
+      <path class='ink' fill='#25445d' d='M564 320C614 314 665 350 731 363Q756 370 793 374Q826 377 837 395Q849 416 834 424Q827 428 818 418Q814 437 797 429L784 420Q779 433 763 427L742 417Q720 415 680 418C606 429 535 416 518 381Q499 346 546 325Z'/>
+      <path fill='#426684' d='M660 343Q723 370 792 378Q820 380 830 393C800 384 780 396 751 390Q760 402 783 413Q747 408 730 395L735 406L678 393Z'/>
+      <path class='fine' d='M818 418Q811 403 794 399M784 420Q780 409 763 405'/>
+      <path class='ink' fill='url(#feather)' d='M523 390C484 358 516 314 557 311C601 306 645 330 686 347Q718 360 756 368Q770 372 757 382Q746 391 716 388Q758 407 728 413Q706 417 669 405Q692 421 665 424Q561 424 523 390Z'/>
+      <path fill='#bfd9df' d='M516 352C526 394 614 412 661 403L676 414Q684 424 639 420Q570 417 532 393Q505 374 516 352M653 377Q686 395 716 391Q766 414 713 410Q684 407 653 377M687 357Q724 373 760 374Q749 394 703 380Z'/>
+      <path class='line' stroke='#769fac' stroke-width='4' d='M542 365q1 16 21 15m10-27q3 14 20 12m-18 16q6 12 22 7m19-23q5 12 20 11'/>
+      <path class='fine' d='M716 388Q699 386 685 377M669 405Q658 400 652 394'/>
+    </g>
+  </g>
+  <g id='nearby'><g id='grass-band'/></g>
+</svg>
+<script>
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const scene = el('ride');
+  const { sin, cos, PI, hypot, sqrt, atan2, min, max } = Math;
+  const deg = 180 / PI;
+  const turn = 2 * PI;
+  const move = (id, value) => el(id).setAttribute('transform', value);
+  const draw = (id, value) => el(id).setAttribute('d', value);
+  const translate = (x, y) => `translate(${x} ${y})`;
+  const rotate = (a, x = 0, y = 0) => `rotate(${a} ${x} ${y})`;
+
+  // A full period of each strip ends on its next copy.
+  const strips = [
+    ['cloud-band', 'clouds', 1760, .016],
+    ['haze-band', 'low-clouds', 858, .009],
+    ['cliff-band', 'cliffs', 1440, .005],
+    ['foam-band', 'coastline', 600, .11],
+    ['curb-band', 'curb', 480, .47],
+    ['road-band', 'road-markings', 720, 1],
+    ['grass-band', 'verge', 1440, 1.17]
+  ];
+  let view;
+  function layout() {
+    const ratio = max(.1, scene.clientWidth / max(1, scene.clientHeight));
+    const width = max(876, ratio * 900);
+    const height = width / ratio;
+    const extra = max(0, height - 900);
+    const left = 720 - width / 2;
+    const top = -extra * .68;
+    const horizon = 460 - extra * .2;
+    const sunX = 720 + min(width * .315, 620);
+    const shrink = min(1, width / 1370);
+    const coastX = 720 - min(width * .39, 735);
+    view = { width, top, extra, shrink, sunX, coastX };
+    scene.setAttribute('viewBox', `${left} ${top} ${width} ${height}`);
+    el('sky-area').setAttribute('y', top - 2);
+    el('sky-area').setAttribute('height', horizon - top + 5);
+    el('water').setAttribute('height', 658 - horizon);
+    el('water-lines').setAttribute('height', 631 - horizon);
+    el('road').setAttribute('height', height + top - 650);
+    move('sun', `${translate(sunX, top + 168 + extra * .115)} scale(${max(.8, shrink)})`);
+    move('high-sky', translate(0, top + 171 + extra * .24));
+    move('horizon', translate(0, horizon));
+    move('island', `${translate(coastX, 0)} scale(${shrink * .89})`);
+    move('nearby', `${translate(0, 897 + extra * .061)} scale(1 ${1 + extra * .00094})`);
+    for (const [id, shape, size] of strips) {
+      const band = el(id);
+      band.replaceChildren();
+      for (let i = Math.floor(left / size) - 1; i <= Math.ceil((left + width) / size) + 1; i++) {
+        const tile = document.createElementNS(scene.namespaceURI, 'use');
+        tile.setAttribute('href', '#' + shape);
+        tile.setAttribute('x', i * size);
+        band.append(tile);
+      }
+    }
+  }
+
+  function coast(time, distance) {
+    const { width, top, extra, shrink, sunX, coastX } = view;
+    for (const [id, , size, speed] of strips) {
+      move(id, translate(-(distance * speed % size), 0));
+    }
+    move('wave-band', translate(-(distance * .042 % 528), 1.7 * sin(time * 1.9)));
+    move('reflection', translate(sunX + 11 * sin(time * .61), 2 * sin(time * 1.3)));
+    el('reflection').setAttribute('opacity', .78 + .15 * sin(time * 2.5));
+    const boatX = 720 + min(width * .389, 740) + 23 * sin(time * .21);
+    move('sail', `${translate(boatX, 83 + 2 * sin(time * 2.1))} ${rotate(3 * sin(time * 1.62))} scale(${shrink})`);
+    move('far-sail', `${translate(coastX + shrink * 166 + 12 * sin(time * .25), 46 + sin(time * 2))} scale(${-.48 * shrink} ${.48 * shrink})`);
+    const birdsX = 720 - min(width * .275, 505) + 22 * sin(time * .49);
+    move('flock', `${translate(birdsX, top + 119 + .19 * extra + 9 * sin(time * 1.14))} scale(${shrink})`);
+  }
+
+  // Solve the two fixed leg lengths between the hip and the moving ankle.
+  function pedal(side, a, bob) {
+    const near = side === 'near';
+    const px = 702 + 56 * cos(a), py = 646 + 56 * sin(a);
+    const tilt = .13 * sin(a - .8) + .035;
+    const ax = px - 25 * cos(tilt) + 23 * sin(tilt);
+    const ay = py - 25 * sin(tilt) - 23 * cos(tilt);
+    const hx = near ? 611 : 661, hy = 418 + bob;
+    const dx = ax - hx, dy = ay - hy;
+    const distance = hypot(dx, dy);
+    const thigh = 126, shin = 154;
+    const along = (thigh ** 2 - shin ** 2 + distance ** 2) / (2 * distance);
+    const bend = sqrt(max(0, thigh ** 2 - along ** 2));
+    const kx = hx + (along * dx + bend * dy) / distance;
+    const ky = hy + (along * dy - bend * dx) / distance;
+    const leg = `M${hx} ${hy}L${kx} ${ky}L${ax} ${ay}`;
+    draw(side + '-outline', leg);
+    draw(side + '-shin', leg);
+    if (near) {
+      const sx = (ax - kx) / shin, sy = (ay - ky) / shin;
+      draw('shin-light', `M${kx + 9 * sx + 3 * sy} ${ky + 9 * sy - 3 * sx}l${75 * sx} ${75 * sy}`);
+    }
+    move(side + '-cuff', `${translate(hx, hy)} ${rotate(deg * atan2(ky - hy, kx - hx))}`);
+    move(side + '-crank', `translate(702 646) ${rotate(a * deg)}`);
+    move(side + '-foot', `${translate(px, py)} ${rotate(tilt * deg)}`);
+  }
+
+  // The edging and both woven stripes follow the same traveling wave as the fabric.
+  function ribbon(time, lower) {
+    const length = lower ? 229 : 302;
+    const lift = lower ? 3 : 61;
+    const phase = time * 5.6 + (lower ? 2.3 : 0);
+    const point = (u, edge) => {
+      const wave = sin(phase - 7.5 * u) * 15 + sin(phase * .57 - 4 * u) * 9;
+      const half = (lower ? 10 : 13) + 8 * u;
+      const x = 640 - u * length + edge * 5 * u;
+      const y = 270 - lift * u - 11 * sin(u * PI) + wave * u + edge * half;
+      return `${x.toFixed(1)} ${y.toFixed(1)}`;
+    };
+    const edge = (from, to, h) => {
+      const n = Math.ceil(Math.abs(to - from) * 30);
+      const pts = [];
+      for (let i = 0; i <= n; i++) pts.push(point(from + (to - from) * i / n, h));
+      return pts.join('L');
+    };
+    const cloth = `M${edge(0, 1, -1)}L${point(.92, 0)}L${edge(1, 0, 1)}Z`;
+    draw(lower ? 'lower-scarf' : 'scarf', cloth);
+    if (lower) return;
+    draw('scarf-shade', `M${edge(.05, .89, .37)}L${edge(.89, .05, .84)}Z`);
+    draw('scarf-glint', `M${edge(.14, .67, -.58)}`);
+    const stripe = (a, b) => `M${edge(a, b, -.87)}L${edge(b, a, .87)}Z`;
+    draw('scarf-stripes', stripe(.745, .77) + stripe(.797, .851));
+  }
+
+  function frame(time) {
+    const phase = time * turn / 1.72;
+    const crank = (phase + .52) % turn;
+    const wheel = phase * 37 / 22;
+    const bob = 2.8 * sin(crank * 2 - .6) + 1.1 * sin(crank);
+    coast(time, wheel * 132);
+    move('back-wheel', rotate((wheel % turn) * deg));
+    move('front-wheel', rotate((wheel % turn) * deg + 145));
+    move('chainring', rotate(crank * deg));
+    el('links').setAttribute('stroke-dashoffset', -(phase * 37 % 12));
+    pedal('far', crank + PI, bob);
+    pedal('near', crank, bob);
+
+    move('rider', translate(0, bob));
+    move('wing', rotate(-bob * deg / 276, 549, 348));
+    move('tail', rotate(3.8 * sin(phase * 2 - .45), 502, 363));
+    move('head', rotate(1.12 * sin(phase * 2 - 1) + 1.8 * sin(time * 1.5), 693, 273));
+    ribbon(time, true);
+    ribbon(time, false);
+    const blink = min(1, Math.abs((time + 1.25) % 4.35 - 3.3) / .125);
+    move('eye', `scale(1 ${blink * blink * (3 - 2 * blink)})`);
+    el('eyelid').setAttribute('opacity', blink < .24 ? 1 : 0);
+  }
+
+  let elapsed = 0;
+  let previous = null;
+  let request;
+  let paused = false;
+  function animate(now) {
+    if (previous !== null) elapsed += min(now - previous, 80) / 1000;
+    previous = now;
+    frame(elapsed);
+    request = requestAnimationFrame(animate);
+  }
+  function toggle() {
+    paused = !paused;
+    cancelAnimationFrame(request);
+    previous = null;
+    if (!paused) request = requestAnimationFrame(animate);
+  }
+  function resize() {
+    layout();
+    frame(elapsed);
+  }
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', () => { previous = null; });
+  scene.addEventListener('click', toggle);
+  window.addEventListener('keydown', event => {
+    if (event.code === 'Space' && !event.repeat) {
+      event.preventDefault();
+      toggle();
+    }
+  });
+  resize();
+  request = requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>

@@ -165,29 +165,6 @@ try {
   await page.getByRole('button', { name: '进入游戏', exact: true }).tap();
   await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
 
-  await openLobby();
-  await page.locator('[data-rule="mode"]').selectOption('mini');
-  await fillLobby(4);
-  await page.locator('[data-pl="start"]').tap();
-  await page.locator('#btn-minigame-start').tap({ timeout: 60_000 });
-  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'minigame_play');
-  const buttonPoint = async (name, id) => {
-    const bounds = await page.getByRole('button', { name, exact: true }).boundingBox();
-    return point(id, bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-  };
-  const right = await buttonPoint('右移', 2);
-  const jump = await buttonPoint('跳跃', 3);
-  const runnerBefore = (await capture()).game.minigameHumanPosition;
-  await touch('touchStart', [right, jump]);
-  assert.equal(await page.locator('.pp-minigame-touch button[data-held]').count(), 2);
-  await page.waitForFunction((x) => {
-    const position = window.__GAME_PROBE__.snapshot().game.minigameHumanPosition;
-    return position && position[0] > x + 0.35 && position[1] > 0.25;
-  }, runnerBefore[0]);
-  await page.screenshot({ path: artifacts + 'mobile-minigame.png' });
-  await touch('touchEnd', []);
-  assert.equal(await page.locator('.pp-minigame-touch button[data-held]').count(), 0);
-
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({
     before, afterPan, afterSpread, afterPinch,

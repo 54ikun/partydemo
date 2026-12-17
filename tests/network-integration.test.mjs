@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { Client } from '@colyseus/sdk';
 import { startStandaloneServer } from '../ds/standalone.mjs';
+import { fixtureCatalog } from './fixtures/minigame.mjs';
 
 test('C4定向真实WebSocket：短比赛完整终局、恢复同结果及房主返回新代次', { timeout: 15000 }, async () => {
   let clock = 1000;
   const port = await freePort();
-  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { introMs: 1, resultMs: 5, durationSec: 0.05 } } });
+  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { catalog: fixtureCatalog, introMs: 1, resultMs: 5, durationSec: 0.05 } } });
   const rooms = [];
   try {
     const client = new Client(`http://127.0.0.1:${port}`);
@@ -66,7 +67,7 @@ test('C4定向真实WebSocket：短比赛完整终局、恢复同结果及房主
 test('C3定向真实WebSocket：两款完整棋盘轮转、输入与恢复、奖励回圈', { timeout: 20000 }, async () => {
   let clock = 1000;
   const port = await freePort();
-  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { introMs: 10, resultMs: 10, durationSec: 0.4 } } });
+  const instance = await startStandaloneServer({ port, now: () => clock, boardRules: { operationMs: 100, minigame: { catalog: fixtureCatalog, introMs: 10, resultMs: 10, durationSec: 0.4 } } });
   const rooms = [];
   try {
     const client = new Client(`http://127.0.0.1:${port}`);
@@ -89,7 +90,7 @@ test('C3定向真实WebSocket：两款完整棋盘轮转、输入与恢复、奖
     const generation = authority.session.preparation.generation;
     await command(a, 'board_load_ready', { generation }); await command(b, 'board_load_ready', { generation });
     async function tick(ms) { clock += ms; authority.session.tick(); authority.broadcastSnapshot(); }
-    for (const game of ['cannon_circle', 'breaking_blocks']) {
+    for (const { manifest: { id: game } } of fixtureCatalog) {
       // 真实地图轮转，服务端短窗口自动选择；不通过网络暴露跳轮或发奖励命令。
       for (let i = 0; i < 300 && !authority.snapshot().minigame; i++) await tick(1000);
       let mini = authority.snapshot().minigame;
@@ -104,7 +105,7 @@ test('C3定向真实WebSocket：两款完整棋盘轮转、输入与恢复、奖
       a.send('command', { protocolVersion: 1, sequence: seqA, type: 'minigame_input', payload: input });
       assert.equal((await resultsA(r => r.sequence === seqA && r.error === 'STALE_SEQUENCE')).ok, false);
       const beforeX = authority.snapshot().minigame.simulation.players[0].x;
-      if (game === 'cannon_circle') {
+      if (game === fixtureCatalog[0].manifest.id) {
         a.connection.transport.ws.close();
         await receive(s => s.players[credential.playerId]?.online === false);
         await tick(100);

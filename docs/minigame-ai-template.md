@@ -54,7 +54,7 @@
 
 ### D. 交给开发 AI 的规格
 
-1. 提供一份完整、有效的 `manifest.json` 草案，格式参考[星光争夺](../src/minigames/plugins/crystal_collect/manifest.json)。检查 ID 是否重复、人数和顺序是否合适；接在当前最后一款之后时，建议取最大 `order` 加 10，不要永久写死为 40。
+1. 提供一份完整、有效的 `manifest.json` 草案，格式参考[制作指南中的示例](minigame-plugin-guide.md#三个插件入口)。检查 ID 是否重复、人数和顺序是否合适；接在当前最后一款之后时，建议取最大 `order` 加 10，不要永久写死为 40。
 2. 列出共享状态字段，按顺序写一帧的处理流程，以及哪些信息只用于表现。写清随机来源和同帧冲突的稳定裁决。
 3. 列出插件文件、素材清单、哪些能力能直接复用、哪些需要额外批准。给出低 / 中 / 高难度判断和最主要的实现风险。
 4. 输出至少 5 条「初始条件 → 操作 → 预期结果」的验收用例，覆盖核心乐趣、多人冲突、快速模式、超时和重复结算。最后列出最多 3 个真正影响决策的问题，没有则直接等待确认。
@@ -70,7 +70,7 @@
 | 计时 | 60 Hz 固定逻辑帧。使用实际传入时长；快速 5.8 秒为 348 帧。规则用种子随机，表现随机独立；不靠动画结束或本地系统时间裁决 |
 | 权限 | 插件只给出比赛结果。宿主统一处理奖励和下一轮顺序，联机以服务端为准。不得直接修改棋盘经济、添加网络消息或自行开启第二个主循环 |
 
-**参考实现**：[计分与争抢](../src/minigames/plugins/crystal_collect/simulation.mjs)、[生存与场地变化](../src/minigames/plugins/breaking_blocks/simulation.mjs)、[角色和反馈](../src/minigames/plugins/crystal_collect/session.ts)、[插件接口](../src/minigames/sdk.ts)。如果项目后来更新，以实际代码为准，指出与本模板不同的地方。
+**参考**：[制作指南](minigame-plugin-guide.md)、[固定步进与比赛结果](../src/domain/minigame-simulation.mjs)、[插件接口](../src/minigames/sdk.ts)。
 
 ## 4. 填写示例：追光舞台
 

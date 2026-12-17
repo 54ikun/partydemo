@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seededRandom, validIntent } from '../src/domain/minigame-simulation.mjs';
-import { discoverMinigames } from '../src/domain/minigame-discovery.mjs';
+import { fixtureCatalog } from './fixtures/minigame.mjs';
+import { eliminateRunner } from '../src/domain/minigame-gameplay.mjs';
 import { rankMinigame } from '../src/domain/minigame-ranking.mjs';
 import { createNetworkSession } from '../src/domain/network-session.mjs';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as simulation from '../src/domain/minigame-simulation.mjs';
 
-const plugins = new Map((await discoverMinigames()).entries.map(entry => [entry.manifest.id, entry.simulation]));
+const plugins = new Map(fixtureCatalog.map(entry => [entry.manifest.id, entry.simulation]));
 
 test('C3 实际单机driver固定步长复用核心，网络driver绝不本地结算', () => {
   const source = readFileSync(new URL('../src/minigames/kit/simulation.ts', import.meta.url), 'utf8');
@@ -31,7 +32,7 @@ test('C3 实际单机driver固定步长复用核心，网络driver绝不本地�
   }
 });
 
-for (const id of ['cannon_circle', 'breaking_blocks']) test(`C3 ${id}同seed确定性、两人结束幂等`, () => {
+for (const id of [...plugins.keys()]) test(`C3 ${id}同seed确定性、两人结束幂等`, () => {
   const { createMinigame, stepMinigame } = plugins.get(id);
   const run = () => {
     const s = createMinigame({ id, players: [{ id: 0 }, { id: 1, ai: true }] });
@@ -43,22 +44,10 @@ for (const id of ['cannon_circle', 'breaking_blocks']) test(`C3 ${id}同seed确�
   const before = structuredClone(a); assert.equal(stepMinigame(a), false); assert.deepEqual(a, before);
   const boundary = createMinigame({ id, players: [{ id: 0 }, { id: 1 }] });
   for (let i = 0; i < 100; i++) stepMinigame(boundary, new Map([[0, { moveX: 1, moveZ: 0, primary: true, secondary: false }]]), seededRandom(i));
-  assert.ok(id === 'cannon_circle' ? Math.hypot(boundary.players[0].x, boundary.players[0].z) <= 5.750001 : Math.abs(boundary.players[0].x) <= 5.6);
+  assert.ok(Math.hypot(boundary.players[0].x, boundary.players[0].z) <= 6.000001);
   assert.throws(() => createMinigame({ id, players: [{ id: 0 }] }));
 });
-test('C3 炮弹碰撞、跳跃免碰、方块淘汰及排名边界', () => {
-  const cannonRules = plugins.get('cannon_circle'), blockRules = plugins.get('breaking_blocks');
-  const cannon = cannonRules.createMinigame({ players: [{ id: 0 }, { id: 1 }] });
-  const a = cannon.players[0], b = cannon.players[1];
-  b.x = a.x; b.z = a.z; b.y = 1.2;
-  cannon.balls.push({ id: 1, x: a.x, y: 0.55, z: a.z, vx: 0, vz: 0, life: 2 });
-  cannonRules.stepMinigame(cannon); assert.equal(a.alive, false); assert.equal(b.alive, true); assert.equal(cannon.standings[0].playerId, 1);
-  const blocks = blockRules.createMinigame({ players: [{ id: 0 }, { id: 1 }] });
-  for (const block of blocks.blocks) { block.state = 'fallen'; block.timer = 2.4; }
-  for (const p of blocks.players) p.y = -2.19;
-  blocks.players[0].vy = -2; blocks.players[1].vy = -2;
-  blockRules.stepMinigame(blocks); assert.equal(blocks.ended, true); assert.ok(blocks.players.every(p => !p.alive));
-  assert.deepEqual(blocks.standings.map(s => s.rank), [1, 2]);
+test('并列排名与输入校验边界', () => {
   assert.deepEqual(rankMinigame([{ playerId: 0, score: 5, eliminatedAt: -1 }, { playerId: 1, score: 5, eliminatedAt: -1 }], 'score', 1).map(s => s.rank), [1, 1]);
   assert.deepEqual(rankMinigame([{ playerId: 0, eliminatedAt: -1 }, { playerId: 1, eliminatedAt: -1 }], 'survival', 1).map(s => s.rank), [1, 1]);
   assert.equal(validIntent({ moveX: NaN, moveZ: 0, primary: false, secondary: false }), false);
@@ -67,14 +56,14 @@ test('C3 炮弹碰撞、跳跃免碰、方块淘汰及排名边界', () => {
 const map = JSON.parse(readFileSync(new URL('../src/domain/maps/astral.json', import.meta.url)));
 function fixture() {
   let clock = 1000;
-  const session = createNetworkSession({ maps: { astral: map }, now: () => clock, random: seededRandom(11), boardRules: { minigame: { introMs: 10, resultMs: 10, durationSec: 0.3 } } });
+  const session = createNetworkSession({ maps: { astral: map }, now: () => clock, random: seededRandom(11), boardRules: { minigame: { catalog: fixtureCatalog, introMs: 10, resultMs: 10, durationSec: 0.3 } } });
   session.join('a', '甲'); session.join('b', '乙');
   assert.equal(session.command('a', 'start_board_minigames', {}).ok, true);
   const generation = session.preparation.generation;
   session.command('a', 'board_load_ready', { generation }); session.command('b', 'board_load_ready', { generation });
   return { session, advance(ms) { clock += ms; return session.tick(); } };
 }
-for (const [round, game] of [[2, 'cannon_circle'], [3, 'breaking_blocks']]) test(`C3 ${game} 输入非法/越权/过期/旧代次、断线清输入、结果奖励一次及返回棋盘`, () => {
+for (const [round, game] of fixtureCatalog.map(({ manifest }, i) => [i + 2, manifest.id])) test(`C3 ${game} 输入非法/越权/过期/旧代次、断线清输入、结果奖励一次及返回棋盘`, () => {
   const f = fixture(), s = f.session;
   s.board.phase = 'round_pending'; s.board.round = round; s.board.window = null;
   f.advance(1);
@@ -121,13 +110,13 @@ test('阶段04 内存服务端按席位映射奖励，不加 AI，结果展示�
   const before = structuredClone(s.board.players);
   for (const id of mini.ids) s.command(id, 'minigame_ready', { generation: mini.generation });
   f.advance(1); f.advance(11);
-  const p = mini.simulation.players[0];
-  mini.simulation.balls.push({ id: 1, x: p.x, z: p.z, y: .55, vx: 0, vz: 0, life: 1 });
+  eliminateRunner(mini.simulation.players[0], 0);
   f.advance(20);
   assert.equal(mini.phase, 'result');
-  assert.deepEqual(mini.rewards.map(r => [r.playerId, r.rank, r.keysAwarded]), [[1, 1, 15], [0, 2, 10]]);
-  assert.equal(s.board.players[first].keys, before[first].keys + 10);
-  assert.equal(s.board.players[second].keys, before[second].keys + 15);
+  assert.deepEqual(mini.rewards.map(r => [r.playerId, r.rank, r.keysAwarded]), [[1, 1, 2], [0, 2, 1]]);
+  assert.equal(s.board.players[first].keys, before[first].keys + 1);
+  assert.equal(s.board.players[second].keys, before[second].keys + 2);
+  assert.deepEqual(s.board.players[first].items, before[first].items);
   assert.equal(s.board.players[first].telemetry.minigamesLost, 1);
   assert.equal(s.board.players[second].telemetry.minigamesWon, 1);
   mini.simulation.standings.reverse();

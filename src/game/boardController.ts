@@ -18,7 +18,7 @@ import { BOARD_MAPS, sourceMaps, type BoardMapId } from './boardMaps';
 import { GameSession } from './gameSession';
 import { BoardDice } from './boardDice';
 import { BoardEffects, preloadItems, type BoardEffectTask } from './boardEffects';
-import { COLORS, normalizeLook, type OriginalCharacterId } from '../domain/lobby-rules.mjs';
+import { COLORS, normalizeLook, type OriginalCharacterId, type PartyLook } from '../domain/lobby-rules.mjs';
 import { collectAt, useItem, preTurn, landExtension, roundExtensions, type ItemResult } from '../domain/board-items.mjs';
 import { settleMatch } from '../domain/board-rewards.mjs';
 import { createMinigameSettlement, type MinigameSettlement } from '../domain/minigame-rewards.mjs';
@@ -36,7 +36,8 @@ import {
   NORMAL_ITEM_POOL,
 } from './config';
 import type { MinigameHost } from '../minigames/host';
-import { listMinigames, preloadMinigames } from '../minigames/registry';
+import { getLoadedMinigame, listMinigames, listPracticeGames, preloadMinigames } from '../minigames/registry';
+import type { MinigameManifest } from '../minigames/sdk';
 import { DICE_JUMP_BLEND, type CharacterMotion } from './characterMotions';
 import { sound } from './sound';
 import type {
@@ -237,7 +238,11 @@ export class BoardController {
     for (const [nodeId, claim] of Object.entries(state.reaperClaims)) this.visuals.setReaperTileColor(Number(nodeId), this.players[Number(claim.ownerId)].colorHex);
     if (events.some(e => e.type === 'turn_finished')) {
       this.totalTurnsTaken = state.completedTurns;
-      if (state.phase === 'round_pending') { this.enterMinigameIntro(); return; }
+      if (state.phase === 'round_pending') {
+        if (listMinigames(this.players.length).length) this.enterMinigameIntro();
+        else this.continueBoardRound();
+        return;
+      }
       this.turnIndex = state.order.indexOf(state.turnSessionId);
       this.beginPlayerTurn();
       return;
@@ -406,6 +411,7 @@ export class BoardController {
         }
       };
       this.onlineMinigameReady = '';
+      this.startWhenReady = false;
       this.minigameStandings = [];
       this.visuals.boardGroup.visible = false;
       this.phase = 'minigame_intro';
@@ -424,11 +430,9 @@ export class BoardController {
         await this.minigame.ready();
         if (!current()) return;
         this.onlineMinigameReady = generation;
-        if (this.onlineMinigame?.phase === 'loading') this.commandSink?.('minigame_ready', { generation });
+        if (this.startWhenReady) this.beginMinigamePlay();
+        this.notify();
       }).catch(onError);
-    }
-    if (mini.phase === 'loading' && !mini.ready[this.selfSessionId] && this.onlineMinigameReady === mini.generation) {
-      this.commandSink?.('minigame_ready', { generation: mini.generation });
     }
     this.phase = mini.phase === 'playing' ? 'minigame_play' : mini.phase === 'result' ? 'minigame_result' : 'minigame_intro';
     if (mini.phase === 'result') this.minigameStandings = mini.rewards.map(s => ({ ...s, itemAwarded: s.itemAwarded as ItemId | null }));
@@ -670,6 +674,7 @@ export class BoardController {
 
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private parallelCamera?: THREE.OrthographicCamera;
   private readonly rigs = new Map<number, CharacterRig>();
   private readonly hitFlashes = new Map<number, number>();
   private readonly standingPositions = new Map<number, THREE.Vector3>();
@@ -733,6 +738,7 @@ export class BoardController {
   private routeChoices: BoardRouteChoice[] = [];
 
   private minigameStandings: MinigameStanding[] = [];
+  private practice: { game: MinigameManifest; players: [PlayerState]; standings: MinigameStanding[] } | null = null;
   private nextMinigameIdx = 0;
   private localMinigameGeneration = 0;
   private startWhenReady = false;
@@ -778,6 +784,10 @@ export class BoardController {
   public getRenderBoardMap(): BoardMapId | null {
     // The loading pipeline also renders one warm-up frame of the board.
     return this.phase === 'board_turn' || this.phase === 'loading' || this.phase === 'podium' ? this.activeMap : null;
+  }
+
+  public getRenderCamera(): THREE.Camera {
+    return this.phase.startsWith('minigame_') && this.parallelCamera ? this.parallelCamera : this.camera;
   }
 
   private initModelPreviewStage(): void {
@@ -1003,14 +1013,16 @@ export class BoardController {
 
   public retryMatchLoad(): void {
     if (this.phase !== 'loading' || !this.loadError) return;
-    void this.prepareMatch();
+    if (this.practice) void this.preparePractice(this.practice.game.id);
+    else void this.prepareMatch();
   }
 
-  public returnToMainMenu(): void {
+  public returnToMainMenu(destination: 'home' | 'practice' = 'home'): void {
     this.itemSelection = null;
     this.clearOnlineBoardMotion();
     this.localSession = null;
-    if (this.phase === 'loading' && !this.boardPrepared) this.discardUnpreparedBoard();
+    if (this.phase === 'loading' && !this.boardPrepared && !this.practice) this.discardUnpreparedBoard();
+    this.practice = null;
     const cancelGeneration = this.preparingGeneration;
     this.preparingGeneration = 0;
     this.preparedGeneration = 0;
@@ -1042,7 +1054,7 @@ export class BoardController {
     }
     for (const rig of this.rigs.values()) rig.root.visible = false;
     this.phase = 'title';
-    this.menuView = cancelGeneration ? 'multiplayer' : 'home';
+    this.menuView = cancelGeneration ? 'multiplayer' : destination;
     this.previewAnchor.visible = false;
     this.notify();
   }
@@ -1058,7 +1070,7 @@ export class BoardController {
   }
 
   public isBloodTideActive(): boolean {
-    return this.bloodTideTurns > 0;
+    return !this.practice && this.bloodTideTurns > 0;
   }
 
   private emitToast(text: string, tone: ToastEvent['tone'] = 'info'): void {
@@ -1217,10 +1229,11 @@ export class BoardController {
   }
 
   public getPlayers(): PlayerState[] {
-    return this.players;
+    return this.practice?.players ?? this.players;
   }
 
   public getActivePlayer(): PlayerState {
+    if (this.practice) return this.practice.players[0];
     const id = this.turnOrder[this.turnIndex] ?? 0;
     return this.players[id];
   }
@@ -1256,8 +1269,58 @@ export class BoardController {
     return 2 * this.camera.position.distanceTo(this.cameraLook) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / height;
   }
 
+  public launchPractice(id: string, profile: { name: string; look: PartyLook }): void {
+    if (this.phase !== 'title' || this.menuView !== 'practice' || this.authoritativeBoard) return;
+    const game = listPracticeGames().find(m => m.id === id);
+    if (!game) { this.emitToast('这款小游戏暂不能练习', 'danger'); return; }
+    const colorHex = COLORS[profile.look.color];
+    const player: PlayerState = {
+      id: 0, isHuman: true, name: profile.name, partyLook: profile.look,
+      colorHex, colorNum: parseInt(colorHex.slice(1), 16), accentHex: colorHex,
+      hp: GAME_CONFIG.maxHp, maxHp: GAME_CONFIG.maxHp, keys: 0, goblets: 0, items: [],
+      nodeId: 0, isSideSlot: false, hasCactus: false, nukeTurns: 0,
+      telemetry: { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0 },
+    };
+    this.practice = { game, players: [player], standings: [] };
+    sound.click();
+    void this.preparePractice(id);
+  }
+
+  private async preparePractice(id: string): Promise<void> {
+    this.loadAbort?.abort();
+    const abort = new AbortController();
+    this.loadAbort = abort;
+    const request = ++this.matchRequest;
+    this.phase = 'loading';
+    this.loadError = '';
+    this.notify();
+    try {
+      const [{ MinigameHost }] = await withLoadDeadline(Promise.all([
+        import('../minigames/host'), preloadMinigames([id]),
+      ]), abort);
+      if (this.disposed || request !== this.matchRequest) return;
+      if (!getLoadedMinigame(id)) throw new Error('小游戏资源加载失败');
+      this.prepareEnvironment();
+      this.minigameEngine ??= new MinigameHost(this.scene);
+      await this.enterMinigameIntro();
+    } catch (error) {
+      if (this.disposed || request !== this.matchRequest) return;
+      this.loadError = error instanceof Error ? error.message : '小游戏加载失败';
+      this.notify();
+    }
+  }
+
+  public restartPractice(): void {
+    if (!this.practice || (this.phase !== 'minigame_play' && this.phase !== 'minigame_result')) return;
+    void this.enterMinigameIntro(true);
+  }
+
   public launchLocalLobby(match: LobbyMatch, checkpoint: MatchCheckpoint | null = null): void {
     if (this.phase !== 'title') return;
+    if (match.rules.mode === 'mini' && !listMinigames(match.seats.length).length) {
+      this.emitToast('暂无适合当前人数的迷你游戏，请选择图板游戏', 'danger');
+      return;
+    }
     const sameLooks = this.lobbyMatch && JSON.stringify(this.lobbyMatch.seats.map(seat => seat.look)) === JSON.stringify(match.seats.map(seat => seat.look));
     this.lobbyMatch = match;
     this.checkpoint = checkpoint;
@@ -1284,7 +1347,7 @@ export class BoardController {
   }
 
   private writeCheckpoint(): void {
-    if (!this.lobbyMatch || this.authoritativeBoard) return;
+    if (this.practice || !this.lobbyMatch || this.authoritativeBoard) return;
     saveCheckpoint({match:this.lobbyMatch, mineKeys:this.mineKeys, round:this.round, players:this.players, order:this.turnOrder, chest:this.chestNodeId, cache:this.weaponCacheNodeId, games:this.minigamesCompleted, completedTurns:this.totalTurnsTaken, bloodTideTurns:this.bloodTideTurns, wormTurns:this.wormTurns, reaperClaims: [...this.reaperClaims], droppedKeys: this.droppedKeys.map(d => d.state), cacheRespawn: this.weaponCacheRespawnTurns});
   }
 
@@ -1338,7 +1401,7 @@ export class BoardController {
         this.boardDice = new BoardDice();
         sound.prepareBoardDice();
         visuals.boardGroup.add(this.boardDice.root);
-        this.minigameEngine = new MinigameHost(this.scene);
+        this.minigameEngine ??= new MinigameHost(this.scene);
         this.boardVisuals = visuals;
       }
       this.loadStage = 2;
@@ -2013,53 +2076,70 @@ export class BoardController {
   //  MINIGAME PHASE & REWARDS
   // ═══════════════════════════════════════════════════════════
 
-  private async enterMinigameIntro(): Promise<void> {
+  private async enterMinigameIntro(replay = false): Promise<void> {
+    const practice = this.practice;
     const request = this.matchRequest;
     const generation = ++this.localMinigameGeneration;
     const current = () => !this.disposed && request === this.matchRequest && generation === this.localMinigameGeneration && !this.authoritativeBoard;
     const failed = (error: unknown) => {
       if (!current()) return;
       console.error('[minigames] 单机小游戏已取消', error);
-      this.returnToMainMenu();
-      this.emitToast('小游戏加载或运行失败，本局未发奖，可从检查点重试', 'danger');
+      this.returnToMainMenu(practice ? 'practice' : 'home');
+      this.emitToast(practice ? '练习加载或运行失败，请重新选择小游戏' : '小游戏加载或运行失败，本局未发奖，可从检查点重试', 'danger');
     };
     this.activeTask = null;
-    this.startWhenReady = false;
+    this.startWhenReady = replay;
     this.phase = 'minigame_intro';
     this.activePrompt = null;
-    this.visuals.boardGroup.visible = false;
-    this.minigameStandings = [];
+    if (this.boardVisuals) this.visuals.boardGroup.visible = false;
+    if (practice) practice.standings = [];
+    else this.minigameStandings = [];
     try {
-      const pool = listMinigames(this.players.length);
-      if (!pool.length) throw new Error('没有支持当前人数的小游戏插件');
-      const chosen = pool[this.nextMinigameIdx++ % pool.length];
-      const settle = createMinigameSettlement(this.players.map(p => p.id), chosen.scoring, Math.random);
-      this.minigame.start(chosen.id, this.players, standings => {
+      const players = this.getPlayers();
+      let chosen = practice?.game;
+      if (!chosen) {
+        const pool = listMinigames(players.length);
+        if (!pool.length) throw new Error('没有支持当前人数的小游戏插件');
+        chosen = pool[this.nextMinigameIdx++ % pool.length];
+      }
+      const settle = practice ? null : createMinigameSettlement(players.map(p => p.id), chosen.scoring, Math.random);
+      this.minigame.start(chosen.id, players, standings => {
         if (!current() || this.phase !== 'minigame_play') return;
+        if (practice) {
+          practice.standings = standings;
+          this.phase = 'minigame_result';
+          this.notify();
+          return;
+        }
         let result;
         try {
-          result = settle(standings, id => this.players.find(p => p.id === id));
+          result = settle?.(standings, id => players.find(p => p.id === id));
         } catch (error) {
           failed(error);
           return;
         }
         if (result) this.handleMinigameComplete(result);
-      }, { durationSec: this.preset.id === 'quick' ? 5.8 : undefined, onError: failed });
+      }, { practice: !!practice, durationSec: !practice && !this.lobbyMatch && this.preset.id === 'quick' ? 5.8 : undefined, onError: failed });
+      if (practice) this.updateCamera(0, true);
       this.notify();
       await this.minigame.ready();
       if (!current() || this.phase !== 'minigame_intro') return;
       if (this.startWhenReady) this.beginMinigamePlay();
-      else this.scheduleAfter(this.preset.id === 'quick' ? 0.85 : 2.0, () => {
-        if (current()) this.beginMinigamePlay();
-      });
+      else this.notify();
     } catch (error) {
       failed(error);
     }
   }
 
   public beginMinigamePlay(): void {
-    if (this.authoritativeBoard) return;
     if (this.phase !== 'minigame_intro') return;
+    if (this.authoritativeBoard) {
+      const mini = this.onlineMinigame;
+      if (!mini || mini.phase !== 'loading' || mini.ready[this.selfSessionId]) return;
+      if (this.onlineMinigameReady !== mini.generation) { this.startWhenReady = true; return; }
+      this.commandSink?.('minigame_ready', { generation: mini.generation });
+      return;
+    }
     if (!this.minigame.beginPlay()) { this.startWhenReady = true; return; }
     this.activeTask = null;
     this.phase = 'minigame_play';
@@ -2075,7 +2155,7 @@ export class BoardController {
     sound.chestFanfare();
     this.notify();
 
-    if (this.preset.id === 'quick') {
+    if (!this.lobbyMatch && this.preset.id === 'quick') {
       this.scheduleAfter(1.5, () => {
         if (this.phase === 'minigame_result') {
           this.continueAfterMinigame();
@@ -2088,6 +2168,7 @@ export class BoardController {
   public continueAfterMinigame(): void {
     if (this.authoritativeBoard) return;
     if (this.phase !== 'minigame_result') return;
+    if (this.practice) { this.restartPractice(); return; }
     sound.click();
     this.minigame.stopAndHide();
     if (this.lobbyMatch?.rules.mode === 'mini') {
@@ -2095,6 +2176,10 @@ export class BoardController {
       else { this.round += 1; this.writeCheckpoint(); this.enterMinigameIntro(); }
       return;
     }
+    this.continueBoardRound();
+  }
+
+  private continueBoardRound(): void {
     this.visuals.boardGroup.visible = true;
 
     if (this.round >= this.preset.maxRounds) {
@@ -2291,6 +2376,14 @@ export class BoardController {
       return;
     }
 
+    // Practice can run from a cold menu without a board, dice or board rigs.
+    if (this.practice) {
+      if (this.phase !== 'minigame_result') this.minigame.update(clampedDt, this.totalTime);
+      if (this.phase === 'minigame_play') this.notify();
+      if (this.practice) this.updateCamera(clampedDt);
+      return;
+    }
+
     if (this.visuals.boardGroup.visible) {
       this.effects.update(clampedDt);
       for (const d of this.droppedKeys) {
@@ -2389,16 +2482,17 @@ export class BoardController {
       this.consumeLocalTurn();
     }
 
-    // Tick minigame when active
-    if (this.phase === 'minigame_play') {
+    if (this.phase === 'minigame_intro' || this.phase === 'minigame_play') {
       this.minigame.update(clampedDt, this.totalTime);
-      this.notify();
+      if (this.phase === 'minigame_play') this.notify();
     }
 
     this.updateCamera(clampedDt);
   }
 
   private updateCamera(dt: number, snap = false): void {
+    let zoom = 1;
+    let orthographicHeight: number | undefined;
     if (this.phase === 'title' && this.menuView === 'model_lab') {
       this.camTargetPos.set(-3.4, 2.65, 12.6);
       this.camTargetLook.set(-6.1, 1.25, 7.6);
@@ -2406,6 +2500,8 @@ export class BoardController {
       const pose = this.minigame.getCameraPose(this.camera.aspect);
       this.camTargetPos.copy(pose.pos);
       this.camTargetLook.copy(pose.lookAt);
+      zoom = pose.zoom ?? 1;
+      orthographicHeight = pose.orthographicHeight;
     } else if (this.phase === 'podium' || this.phase === 'awards') {
       const fit = Math.max(1, .99 / this.camera.aspect);
       this.camTargetPos.set(0, 1.15 + 6.9 * fit, 60 + 12.5 * fit);
@@ -2429,11 +2525,30 @@ export class BoardController {
       this.camTargetLook.set(focus.x, focus.y + 1.33, focus.z);
     }
 
+    if (orthographicHeight || this.parallelCamera) snap = true;
+    if (zoom !== this.camera.zoom) {
+      this.camera.zoom = zoom;
+      this.camera.updateProjectionMatrix();
+      snap = true;
+    }
     const lerpRate = snap ? 1 : 1 - Math.exp(-5.5 * dt);
     this.camera.position.lerp(this.camTargetPos, lerpRate);
     this.cameraLook.lerp(this.camTargetLook, lerpRate);
     this.camera.lookAt(this.cameraLook);
     this.camera.updateMatrixWorld();
+    // Keep the board's perspective projection intact for picking and the next turn.
+    if (orthographicHeight) {
+      const half = orthographicHeight / 2, right = half * this.camera.aspect;
+      const cam = this.parallelCamera ??= new THREE.OrthographicCamera();
+      if (cam.top !== half || cam.right !== right) {
+        cam.top = half; cam.bottom = -half;
+        cam.left = -right; cam.right = right;
+        cam.updateProjectionMatrix();
+      }
+      cam.position.copy(this.camera.position);
+      cam.quaternion.copy(this.camera.quaternion);
+      cam.updateMatrixWorld();
+    } else this.parallelCamera = undefined;
   }
 
   public podiumOrder: PlayerState[] = [];
@@ -2448,15 +2563,19 @@ export class BoardController {
 
   public getSnapshot(): GameSnapshot & { boardTrial: BoardTrialState | null; boardTrialCanAct: boolean } {
     const active = this.getActivePlayer();
+    const players = this.getPlayers();
+    const prepared = this.minigameEngine?.prepared ?? false;
     return {
       boardTrial: this.authoritativeBoard,
       boardTrialCanAct: this.authoritativeBoard?.turnSessionId === this.selfSessionId,
       phase: this.phase,
-      matchMode: this.lobbyMatch?.rules.mode ?? 'board',
+      matchMode: this.practice ? 'practice' : this.lobbyMatch?.rules.mode ?? 'board',
       mapName: this.activeMap,
-      minigameLimit: this.lobbyMatch?.rules.minigames ?? 0,
+      minigameLimit: this.practice ? 0 : this.lobbyMatch?.rules.minigames ?? 0,
       boardInitialized: this.boardVisuals !== null,
-      loading: this.phase === 'loading'
+      loading: this.phase === 'loading' && this.practice
+        ? { completed: 0, total: 1, label: `准备练习 · ${this.practice.game.name}`, loadedBytes: 0, totalBytes: 0, error: this.loadError }
+        : this.phase === 'loading'
         ? { completed: this.loadStage, total: LOAD_STAGES.length, label: this.preparingGeneration && this.preparationReadySent ? '本机资源已就绪，等待其他玩家' : LOAD_STAGES[this.loadStage], loadedBytes: this.loadBytes, totalBytes: this.loadTotal, error: this.loadError }
         : null,
       menuView: this.menuView,
@@ -2482,14 +2601,20 @@ export class BoardController {
       overviewCamera: this.isOverviewCameraActive(),
       minigameId: this.minigameEngine?.getActiveId() ?? null,
       minigameTimeLeft: this.minigameEngine?.getTimeLeft() ?? 0,
+      minigameDuration: this.minigameEngine?.durationSec ?? 0,
+      minigamePrepared: prepared,
+      minigameReadyIds: this.phase !== 'minigame_intro' ? [] : this.onlineMinigame
+        ? this.onlineMinigame.ids.flatMap((id, slot) => this.onlineMinigame!.ready[id] ? [slot] : [])
+        : players.filter(p => prepared && (this.practice || !p.isHuman)).map(p => p.id),
+      minigameScores: this.phase === 'minigame_play' ? this.minigame.getPlayerScores() : [],
       minigameAliveCount: this.minigameEngine?.getAliveCount() ?? 0,
       minigameScore: this.minigameEngine?.getLocalScore() ?? 0,
-      minigameStandings: this.minigameStandings,
+      minigameStandings: this.practice?.standings ?? this.minigameStandings,
       awards: this.awards,
       winnerId: this.winnerId,
       totalTurnsTaken: this.totalTurnsTaken,
-      minigamesCompleted: this.minigamesCompleted,
-      players: this.players.map((p) => ({
+      minigamesCompleted: this.practice ? 0 : this.minigamesCompleted,
+      players: players.map((p) => ({
         id: p.id,
         name: p.name,
         isHuman: p.isHuman,

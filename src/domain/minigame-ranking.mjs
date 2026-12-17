@@ -1,7 +1,8 @@
 /** ID 是本局数值席位，不是网络 sessionId。名单必须来自开局时的宿主。 */
-export function assertParticipants(expected, actual = expected) {
+export function assertParticipants(expected, actual = expected, practice = false) {
   const remaining = new Set(expected);
-  if (expected.length < 2 || expected.length > 8 || remaining.size !== expected.length
+  const validCount = practice ? expected.length === 1 : expected.length >= 2 && expected.length <= 8;
+  if (!validCount || remaining.size !== expected.length
     || expected.some(id => !Number.isSafeInteger(id) || id < 0)) throw new Error('小游戏参赛人数或玩家 ID 无效');
   for (const id of actual) {
     if (!remaining.delete(id)) throw new Error(`小游戏玩家 ID 重复或未知：${id}`);
@@ -20,8 +21,8 @@ const byElimination = (a, b) => {
  * survival：存活者并列第 1，其余按淘汰时间越晚越靠前（同时淘汰不并列）。
  * score：按分数降序，同分并列；同分内仍按存活与淘汰时间排列顺序。
  */
-export function rankMinigame(entries, scoring, elapsed, participants = entries.map(e => e.playerId)) {
-  assertParticipants(participants, entries.map(e => e.playerId));
+export function rankMinigame(entries, scoring, elapsed, participants = entries.map(e => e.playerId), practice = false) {
+  assertParticipants(participants, entries.map(e => e.playerId), practice);
   if (!['score', 'survival'].includes(scoring) || !Number.isFinite(elapsed) || elapsed < 0
     || entries.some(e => !Number.isFinite(e.eliminatedAt) || !Number.isFinite(e.score ?? 0))) {
     throw new Error('小游戏计分或时间无效');

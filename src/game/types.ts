@@ -10,7 +10,7 @@ export type GamePhase =
   | 'awards'
   | 'podium';
 
-export type MainMenuView = 'home' | 'local_lobby' | 'singleplayer' | 'multiplayer' | 'model_lab' | 'rules';
+export type MainMenuView = 'home' | 'practice' | 'local_lobby' | 'singleplayer' | 'multiplayer' | 'model_lab' | 'rules';
 
 export type BoardTurnStep =
   | 'pre_turn'
@@ -186,7 +186,7 @@ export interface ActivePrompt {
 export interface GameSnapshot {
   phase: GamePhase;
   boardInitialized: boolean;
-  matchMode: 'board' | 'mini';
+  matchMode: 'board' | 'mini' | 'practice';
   mapName: import('./boardMaps').BoardMapId;
   minigameLimit: number;
   loading: { completed: number; total: number; label: string; loadedBytes: number; totalBytes: number; error: string } | null;
@@ -213,6 +213,10 @@ export interface GameSnapshot {
   overviewCamera: boolean;
   minigameId: MinigameId | null;
   minigameTimeLeft: number;
+  minigameDuration: number;
+  minigamePrepared: boolean;
+  minigameReadyIds: number[];
+  minigameScores: Array<{ id: number; score: number; alive: boolean }>;
   minigameAliveCount: number;
   minigameScore: number;
   minigameStandings: MinigameStanding[];

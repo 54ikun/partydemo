@@ -16,6 +16,7 @@ import type {
 const DEFAULT_CAMERA = { height: 12.8, depth: 12.2, lookY: 0.4 };
 
 export interface MinigameStartOptions {
+  practice?: boolean;
   durationSec?: number;
   seed?: number;
   authority?: () => MinigameSimulation;
@@ -85,7 +86,14 @@ export class MinigameHost {
   }
 
   public getTimeLeft(): number {
-    return Math.max(0, Number((this.duration - this.elapsed).toFixed(1)));
+    return Math.max(0, Math.ceil((this.duration - this.elapsed) * 10 - 1e-8) / 10);
+  }
+
+  public get durationSec(): number { return this.duration; }
+  public get prepared(): boolean { return this.phase === 'intro'; }
+
+  public getPlayerScores() {
+    return this.players.map(({ id }) => ({ id, score: this.scores.get(id) ?? 0, alive: !this.eliminatedAt.has(id) }));
   }
 
   public getAliveCount(): number {
@@ -108,10 +116,11 @@ export class MinigameHost {
     }
   }
 
-  public getCameraPose(aspect: number): { pos: THREE.Vector3; lookAt: THREE.Vector3 } {
+  public getCameraPose(aspect: number): { pos: THREE.Vector3; lookAt: THREE.Vector3; zoom?: number; orthographicHeight?: number } {
     try {
-      const custom = this.session?.getCameraPose?.(aspect);
-      if (custom) return { pos: custom.position.clone().add(this.origin), lookAt: custom.lookAt.clone().add(this.origin) };
+      const custom = this.session?.getCameraPose?.(aspect, this.phase === 'loading' || this.phase === 'intro');
+      if (custom) return { pos: custom.position.clone().add(this.origin), lookAt: custom.lookAt.clone().add(this.origin),
+        zoom: custom.zoom, orthographicHeight: custom.orthographicHeight };
     } catch (error) {
       this.fail(error);
     }
@@ -145,6 +154,9 @@ export class MinigameHost {
     const manifest = getMinigameManifest(id);
     const factory = getLoadedMinigame(id);
     if (!manifest || !factory) throw new Error(`小游戏未注册或尚未预载：${id}`);
+    if (options.practice && (!manifest.practice || options.authority || players.length !== 1 || !players[0].isHuman || !getLoadedSimulation(id))) {
+      throw new Error('小游戏不支持当前练习配置');
+    }
     this.phase = 'loading';
     this.scope = new AbortController();
     this.options = options;
@@ -160,12 +172,13 @@ export class MinigameHost {
     const seed = options.seed ?? (Math.random() * 2 ** 32) >>> 0;
     try {
       this.session = factory(this.createContext(seed, this.scope.signal));
+      void this.session.ready?.catch(() => {});
       if ('present' in this.session && typeof this.session.present === 'function') {
         this.driver = simulationDriver({
-          players: this.players, durationSec: this.duration, seed, authority: options.authority,
+          players: this.players, durationSec: this.duration, seed, authority: options.authority, practice: options.practice,
           finish: standings => this.requestFinish(standings),
         }, id, getLoadedSimulation(id));
-      } else if ('update' in this.session && typeof this.session.update === 'function') {
+      } else if (!options.practice && 'update' in this.session && typeof this.session.update === 'function') {
         this.legacyClock = createFixedClock(LOCAL_MAX_STEPS);
       } else {
         throw new Error('小游戏缺少表现或旧会话入口');
@@ -181,7 +194,7 @@ export class MinigameHost {
     if (!scope || !this.session) throw new Error('小游戏会话未启动');
     if (this.phase !== 'loading') return;
     try {
-      await withLoadDeadline(Promise.all([...this.rigs.values()].map(rig => rig.ready)), scope);
+      await withLoadDeadline(Promise.all([this.session.ready, ...Array.from(this.rigs.values(), rig => rig.ready)]), scope);
       scope.signal.throwIfAborted();
       if (this.phase === 'loading') this.phase = 'intro';
     } catch (error) {
@@ -211,7 +224,11 @@ export class MinigameHost {
       onDispose: cleanup => { if (signal.aborted) release(cleanup); else this.cleanups.add(cleanup); },
       elapsed: () => signal.aborted ? 0 : this.elapsed,
       random: seededRandom(seed ^ 0x9e3779b9),
-      sfx: name => { if (live()) sound[name](); },
+      sfx: effect => {
+        if (!live()) return;
+        if (typeof effect === 'string') sound[effect]();
+        else sound.playClip(effect, signal);
+      },
       spawnCharacter: id => {
         const player = this.playerStates.get(id);
         if (!live() || !player) throw new Error(`无效的角色请求：${id}`);
@@ -267,7 +284,14 @@ export class MinigameHost {
           this.phase = 'result';
           this.input.setActive(false);
         }
-      } else if (this.phase !== 'playing' || step === 0) return;
+      }
+
+      if (this.phase === 'intro' && 'present' in this.session && this.driver) {
+        if (this.session.preview) this.session.preview(step, totalTime);
+        else this.session.present(step, totalTime, this.readFrame(this.driver(0, this.intents)));
+        return;
+      }
+      if (!this.options.authority && (this.phase !== 'playing' || step === 0)) return;
 
       if ('present' in this.session && this.driver) {
         const state = this.driver(step, this.sampleInput);

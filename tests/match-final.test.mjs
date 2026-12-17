@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { createNetworkSession } from '../src/domain/network-session.mjs';
 import { settleMatch, telemetry } from '../src/domain/board-rewards.mjs';
 import { useItem } from '../src/domain/board-items.mjs';
+import { fixtureCatalog } from './fixtures/minigame.mjs';
 
 const map = { nodes: [
   { kind: 1, edges: [[1, 0]], position: [0, 0, 0] },
   { kind: 4, edges: [[2, 0]], position: [1, 0, 0] },
   { kind: 4, edges: [[0, 0]], position: [2, 0, 0] },
 ] };
-function setup() {
+function setup(catalog = fixtureCatalog) {
   let clock = 1000;
   const session = createNetworkSession({ maps: { astral: map }, now: () => clock, random: () => 0, recoveryMs: 60,
-    diceRules: { minDice: 1, maxDice: 1 }, boardRules: { operationMs: 10, minigame: { introMs: 1, resultMs: 5, durationSec: 0.05 } } });
+    diceRules: { minDice: 1, maxDice: 1 }, boardRules: { operationMs: 10, minigame: { catalog, introMs: 1, resultMs: 5, durationSec: 0.05 } } });
   session.join('a', '甲'); session.join('b', '乙');
   session.lobby.rules.rounds = 1; session.lobby.rules.trophies = 20;
   const tick = (ms = 1000) => { clock += ms; session.tick(); };
@@ -77,6 +78,27 @@ test('C4最后轮先小游戏奖励且仅一次，result结束才终局，不处
   assert.equal(Object.keys(s.lobby.players).length, 0); assert.deepEqual(s.snapshot().final, final);
 });
 
+test('联机没有适合的小游戏时保留顺序换轮，按回合上限正常结束，不发小游戏奖励', () => {
+  for (const catalog of [[], [{ ...fixtureCatalog[0], manifest: { ...fixtureCatalog[0].manifest, minPlayers: 3 } }]]) {
+    const { session: s, tick, start } = setup(catalog);
+    s.lobby.rules.rounds = 2;
+    start();
+    const order = [...s.board.order];
+    for (let i = 0; i < 80 && !s.snapshot().final; i++) {
+      tick();
+      assert.equal(s.snapshot().minigame, null);
+      assert.deepEqual(s.board.order, order);
+      for (const p of Object.values(s.board.players)) {
+        assert.equal(telemetry(p).minigamesWon, 0);
+        assert.equal(telemetry(p).minigamesLost, 0);
+      }
+    }
+    assert.equal(s.snapshot().final?.reason, 'rounds');
+    assert.equal(s.snapshot().final.completedRounds, 2);
+    assert.ok(!s.snapshot().final.awards.some(award => award.id === 'most_minigames'));
+  }
+});
+
 test('C4共享统计实际道具/受伤与同分稳定席位、零值并列奖和mini旧规则', () => {
   const { session: s, start } = setup(); start();
   s.board.players.a.items = ['boxing_glove'];
@@ -87,9 +109,10 @@ test('C4共享统计实际道具/受伤与同分稳定席位、零值并列奖�
   const players = ['a', 'b'].map(id => ({ id, keys: 0, goblets: 0, telemetry: { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0 } }));
   const result = settleMatch(players);
   assert.deepEqual(result.ranked.map(p => p.id), ['a', 'b']);
-  assert.deepEqual(result.awards.map(a => a.winnerIds), [['a', 'b'], ['a', 'b'], ['a', 'b']]);
-  assert.deepEqual(players.map(p => p.goblets), [3, 3]);
+  assert.deepEqual(result.awards.map(a => a.winnerIds), [['a', 'b'], ['a', 'b']]);
+  assert.deepEqual(players.map(p => p.goblets), [2, 2]);
   telemetry(players[1]).minigamesWon = 2;
   const mini = settleMatch(players, 'mini');
   assert.equal(mini.ranked[0].id, 'b'); assert.equal(players[1].goblets, 2);
+  assert.deepEqual(mini.awards.find(a => a.id === 'most_minigames').winnerIds, ['b']);
 });

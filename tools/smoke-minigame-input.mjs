@@ -1,155 +1,95 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright-core';
 import { createServer } from 'vite';
 
-const artifacts = fileURLToPath(new URL('../test-results/', import.meta.url));
-await mkdir(artifacts, { recursive: true });
-const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
-const vite = await createServer({ server: { host: '127.0.0.1', port: 5193, strictPort: false }, logLevel: 'error' });
-
-async function check(mobile) {
-  const name = mobile ? 'landscape' : 'desktop';
-  const page = await browser.newPage(mobile
-    ? { ...devices['Pixel 7 landscape'], viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }
-    : { viewport: { width: 1280, height: 720 } });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const click = locator => mobile ? locator.tap() : locator.click();
-  const phase = expected => page.waitForFunction(value => window.__GAME_PROBE__.snapshot().game.phase === value, expected, { timeout: 90000 });
-  const touchRoot = page.locator('.pp-minigame-touch');
-  const point = async (selector, id) => {
-    const box = await touchRoot.locator(selector).boundingBox();
-    assert.ok(box, selector);
-    return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
-  try {
-    await page.goto(vite.resolvedUrls.local[0]);
-    await click(page.getByRole('button', { name: '进入游戏', exact: true }));
-    await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
-    if (mobile) {
-      const layouts = await page.evaluate(async () => {
-        const { MinigameTouch } = await import('/src/minigames/touch.ts');
-        const { LocalMinigameInput } = await import('/src/minigames/input.ts');
-        const parent = document.createElement('div');
-        document.body.append(parent);
-        const pad = new MinigameTouch(parent);
-        const input = new LocalMinigameInput();
-        const visible = (inputLayout, actions) => {
-          const manifest = { inputLayout, actions };
-          input.setActive(true, manifest);
-          pad.show(manifest, input);
-          return [...parent.querySelectorAll('.pp-minigame-touch > *')]
-            .filter(control => control.getBoundingClientRect().width > 0)
-            .map(control => control.dataset.control || 'stick');
-        };
-        try {
-          return [visible('move', {}), visible('action', { primary: '跳跃' }),
-            visible('move_actions', { primary: '跳跃', secondary: '防御' })];
-        } finally {
-          pad.dispose(); input.dispose(); parent.remove();
-        }
-      });
-      assert.deepEqual(layouts, [['stick'], ['primary'], ['stick', 'primary', 'secondary']]);
-    }
-    // Observe actual logical samples without adding diagnostics to the game or changing inputs.
-    await page.evaluate(async () => {
-      const { LocalMinigameInput } = await import('/src/minigames/input.ts');
-      const read = LocalMinigameInput.prototype.read;
-      window.samples = [];
-      LocalMinigameInput.prototype.read = function () {
-        const frame = read.call(this);
-        window.samples.push(frame);
-        return frame;
-      };
-    });
-    await click(page.getByRole('button', { name: /单机.*进入本地大厅/ }));
-    await page.locator('[data-rule="maxPlayers"]').selectOption('4');
-    await page.locator('[data-rule="mode"]').selectOption('mini');
-    await page.locator('[data-rule="minigames"]').selectOption('2');
-    for (let i = 0; i < 3; i++) await click(page.locator('[data-pl="add"]'));
-    await click(page.locator('[data-pl="ready"]'));
-    await click(page.locator('[data-pl="start"]'));
-    await phase('minigame_play');
-    console.log(name, 'playing');
-    const client = await page.context().newCDPSession(page);
-    const touch = (type, touchPoints = []) => client.send('Input.dispatchTouchEvent', { type, touchPoints });
-    const first = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game.minigameHumanPosition);
-    if (mobile) {
-      const stick = await point('.pp-minigame-stick', 1);
-      const jump = await point('[data-control="primary"]', 2);
-      await touch('touchStart', [stick, jump]);
-      await touch('touchMove', [{ ...stick, x: stick.x + 48 }, jump]);
-    } else {
-      await page.keyboard.down('d');
-      await page.keyboard.down('Space');
-    }
-    await page.waitForFunction(x => {
-      const p = window.__GAME_PROBE__.snapshot().game.minigameHumanPosition;
-      return p && p[0] > x + .35 && p[1] > .25 && window.samples.filter(s => s.primary && s.moveX > .8).length >= 3;
-    }, first[0], { timeout: 7000 });
-    await page.screenshot({ path: artifacts + 'minigame-input-' + name + '.png' });
-    if (mobile) {
-      await touch('touchEnd');
-    } else {
-      await page.keyboard.up('Space');
-      await page.keyboard.up('d');
-    }
-    await page.waitForFunction(() => window.samples.some(s => s.primaryReleased) && !window.samples.at(-1).moveX);
-    assert.equal(await page.evaluate(() => window.samples.filter(s => s.primaryPressed).length), 1);
-    if (mobile) {
-      const jump = await point('[data-control="primary"]', 2);
-      await touch('touchStart', [jump]); await touch('touchEnd');
-    } else await page.keyboard.press('Space');
-    await page.waitForFunction(() => window.samples.filter(s => s.primaryReleased).length === 2);
-    assert.equal(await page.evaluate(() => window.samples.filter(s => s.primaryPressed).length), 2);
-    if (mobile) {
-      const right = await point('[data-control="right"]', 1);
-      const jump = await point('[data-control="primary"]', 2);
-      await touch('touchStart', [right, jump]);
-      assert.equal(await touchRoot.locator('button[data-held]').count(), 2);
-      await touch('touchCancel');
-      assert.equal(await touchRoot.locator('[data-held]').count(), 0);
-    } else {
-      await page.keyboard.down('w');
-      await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
-      await page.keyboard.up('w');
-    }
-    await page.evaluate(() => { window.samples.length = 0; });
-    await page.waitForFunction(() => window.samples.length > 3);
-    assert.ok(await page.evaluate(() => window.samples.every(s => !s.primary && !s.primaryPressed && !s.moveX && !s.moveZ)));
-    console.log(name, 'movement, tap, hold, release, cancel passed');
-
-    // Keep both inputs down across a real result screen and game change.
-    if (mobile) await touch('touchStart', [await point('[data-control="right"]', 1), await point('[data-control="primary"]', 2)]);
-    else { await page.keyboard.down('d'); await page.keyboard.down('Space'); }
-    await phase('minigame_result');
-    if (mobile) {
-      assert.equal(await touchRoot.locator('[data-held]').count(), 0);
-      await touch('touchEnd');
-    }
-    await page.evaluate(() => { window.samples.length = 0; });
-    await click(page.locator('#btn-minigame-continue'));
-    await phase('minigame_play');
-    await page.waitForFunction(() => window.samples.length > 3);
-    assert.ok(await page.evaluate(() => window.samples.every(s => !s.primary && !s.primaryPressed && !s.moveX && !s.moveZ)));
-    assert.deepEqual(errors, []);
-    console.log(name, 'switch cleared inputs');
-  } catch (error) {
-    await page.screenshot({ path: artifacts + 'minigame-input-' + name + '-failure.png' });
-    console.error(name, errors, await page.evaluate(() => document.body.innerText.slice(0, 400)));
-    throw error;
-  } finally {
-    await page.close();
-  }
-}
-
+const vite = await createServer({ server: { host: '127.0.0.1', port: 5193 }, logLevel: 'error' });
+let browser;
 try {
   await vite.listen();
-  await check(false);
-  await check(true);
+  browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
+  const mobile = await browser.newPage({ ...devices['Pixel 7 landscape'], deviceScaleFactor: 1 });
+  const desktop = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  for (const page of [mobile, desktop]) {
+    await page.goto(vite.resolvedUrls.local[0]);
+    await page.evaluate(async () => {
+      await import('/src/style.css');
+      const { MinigameTouch } = await import('/src/minigames/touch.ts');
+      const { LocalMinigameInput } = await import('/src/minigames/input.ts');
+      const input = new LocalMinigameInput();
+      const root = document.createElement('div');
+      document.body.replaceChildren(root);
+      const pad = new MinigameTouch(root);
+      window.inputTest = {
+        read: () => input.read(),
+        show(inputLayout, actions, leftAction) {
+          const manifest = { inputLayout, actions, leftAction };
+          input.setActive(true, manifest);
+          pad.show(manifest, input);
+          return [...root.querySelector('.pp-minigame-touch').children]
+            .filter(control => control.getBoundingClientRect().width)
+            .map(control => control.dataset.control || 'stick');
+        },
+      };
+    });
+  }
+
+  const layout = (page, ...args) => page.evaluate(args => window.inputTest.show(...args), args);
+  const read = page => page.evaluate(() => window.inputTest.read());
+  const actions = { primary: '跳跃', secondary: '防御' };
+  await layout(desktop, 'move_actions', actions);
+  await desktop.keyboard.down('KeyD');
+  await desktop.keyboard.press('Space');
+  const keys = await read(desktop);
+  assert.deepEqual([keys.moveX, keys.primaryPressed, keys.primaryReleased], [1, true, true]);
+  await desktop.keyboard.up('KeyD');
+  assert.equal((await read(desktop)).moveX, 0);
+
+  const split = { primary: '跳跃', secondary: '蹲下' };
+  await layout(desktop, 'action', split, 'secondary');
+  const duck = desktop.getByRole('button', { name: '蹲下' });
+  const leap = desktop.getByRole('button', { name: '跳跃' });
+  assert.ok((await duck.boundingBox()).x < desktop.viewportSize().width / 4);
+  assert.ok((await leap.boundingBox()).x > desktop.viewportSize().width * .7);
+  for (const [button, key, action] of [[duck, 'KeyF', 'secondary'], [leap, 'Space', 'primary']]) {
+    await button.click();
+    assert.equal((await read(desktop))[`${action}Pressed`], true);
+    await desktop.keyboard.down(key);
+    assert.equal((await read(desktop))[`${action}Pressed`], true);
+    assert.equal((await read(desktop))[`${action}Pressed`], false);
+    await desktop.keyboard.up(key);
+    assert.equal((await read(desktop))[`${action}Released`], true);
+  }
+
+  assert.deepEqual(await layout(mobile, 'move'), ['stick']);
+  assert.deepEqual(await layout(mobile, 'action', { primary: '确认' }), ['primary']);
+  assert.deepEqual(await layout(mobile, 'action', split), ['primary','secondary']);
+  const left = mobile.getByRole('button',{ name:'跳跃' });
+  const right = mobile.getByRole('button',{ name:'蹲下' });
+  assert.ok((await left.boundingBox()).x < mobile.viewportSize().width / 4);
+  assert.ok((await right.boundingBox()).x > mobile.viewportSize().width * .7);
+  await left.tap();
+  assert.equal((await read(mobile)).primaryPressed,true);
+  await right.tap();
+  assert.equal((await read(mobile)).secondaryPressed,true);
+  assert.deepEqual(await layout(mobile, 'move_actions', actions), ['stick', 'primary', 'secondary']);
+  const stick = await mobile.locator('.pp-minigame-stick').boundingBox();
+  const jump = await mobile.locator('.pp-minigame-touch [data-control="primary"]').boundingBox();
+  assert.ok(stick && jump);
+  const cdp = await mobile.context().newCDPSession(mobile);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { x: stick.x + stick.width * .75, y: stick.y + stick.height * .5, id: 1 },
+      { x: jump.x + jump.width * .5, y: jump.y + jump.height * .5, id: 2 },
+    ],
+  });
+  const touch = await read(mobile);
+  assert.ok(touch.moveX > .5 && touch.primaryPressed);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  assert.deepEqual(await read(mobile).then(s => [s.moveX, s.primary]), [0, false]);
+  assert.equal(await mobile.locator('.pp-minigame-touch [data-held]').count(), 0);
+  console.log('小游戏输入：桌面左右按钮、鼠标与键盘切换、触屏三种布局、双指操作及取消清理通过');
 } finally {
-  await browser.close();
+  await browser?.close();
   await vite.close();
 }

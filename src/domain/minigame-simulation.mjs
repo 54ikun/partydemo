@@ -31,15 +31,22 @@ export function createFixedClock(maxSteps) {
   };
 }
 
+function rosterIds(players, practice) {
+  const ids = players.map(p => p.id);
+  assertParticipants(ids, ids, practice);
+  if (practice && players[0].ai) throw new Error('单人练习需要一名真人玩家');
+  return ids;
+}
+
 /** One private clock and RNG per match. Only state is serializable; no scene or wall clock here. */
 export function createMinigameRuntime(context, rules, maxSteps = LOCAL_MAX_STEPS) {
   const { id, players, durationSec, seed } = context;
-  const participants = players.map(p => p.id);
-  assertParticipants(participants);
+  const practice = context.practice === true;
+  const participants = rosterIds(players, practice);
   if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error('无效的小游戏时长');
   const random = seededRandom(seed);
-  const state = rules.createMinigame({ id, players, durationSec, seed, random });
-  assertParticipants(participants, state.players.map(p => p.id));
+  const state = rules.createMinigame({ id, players, durationSec, seed, random, practice });
+  assertParticipants(participants, state.players.map(p => p.id), practice);
   if (state.id !== id || state.durationSec !== durationSec || state.tick !== 0 || state.ended) throw new Error('小游戏初始状态无效');
   const clock = createFixedClock(maxSteps);
   let previous = new Map();
@@ -71,8 +78,8 @@ export function createMinigameRuntime(context, rules, maxSteps = LOCAL_MAX_STEPS
           // A broken plugin must not stall the room or invent a timeout ranking.
           if (state.tick !== next || (!state.ended && next >= limit)) throw new Error('小游戏逻辑帧或超时处理异常');
           if (state.ended) {
-            assertParticipants(participants, state.players.map(p => p.id));
-            assertParticipants(participants, state.standings.map(s => s.playerId));
+            assertParticipants(participants, state.players.map(p => p.id), practice);
+            assertParticipants(participants, state.standings.map(s => s.playerId), practice);
           }
           return !state.ended;
         });
@@ -93,10 +100,11 @@ export function validIntent(value) {
 const idle = { moveX: 0, moveZ: 0, primary: false, secondary: false };
 
 /** Common spawn and tick order for the two survival games. */
-export function createRunnerState(manifest, { id = manifest.id, durationSec = manifest.durationSec, players }) {
+export function createRunnerState(manifest, { id = manifest.id, durationSec = manifest.durationSec, players, practice = false }) {
   if (id !== manifest.id) throw new Error('小游戏 ID 与插件不匹配');
-  assertParticipants(players.map(p => p.id));
+  rosterIds(players, practice);
   return {
+    ...(practice ? { practice: true } : {}),
     id, durationSec, tick: 0, elapsed: 0, ended: false, standings: [],
     players: players.map((p, slot) => {
       const angle = slot / players.length * Math.PI * 2 + Math.PI / 4;
@@ -125,7 +133,7 @@ export function survivalStep({ profile, updateArena, botIntent, resolveContact }
       moveRunner(player, input, profile, state.tick);
       resolveContact(state, player);
     }
-    if (timedOut || state.players.filter(p => p.alive).length <= 1) finishMinigame(state, 'survival');
+    if (timedOut || state.players.filter(p => p.alive).length <= (state.practice ? 0 : 1)) finishMinigame(state, 'survival');
     return true;
   };
 }
@@ -135,7 +143,7 @@ export function finishMinigame(state, scoring) {
   if (state.ended) return false;
   state.standings = rankMinigame(state.players.map(p => ({
     playerId: p.id, eliminatedAt: p.eliminatedAt, score: p.score, jumps: p.jumpSerial,
-  })), scoring, state.elapsed);
+  })), scoring, state.elapsed, undefined, state.practice);
   state.ended = true;
   return true;
 }

@@ -123,9 +123,7 @@ class PummelPartyRoom extends Room {
     this._turnCountInRound = 0
     this._endTimer = null
     this._turnTimer = null
-    this._miniTimer = null
     this._chatTimes = new Map()
-    this._hitOrder = []
     this._rules = {...DEFAULT_RULES}
 
     this.onMessage("toggle_ready", (client) => {
@@ -139,7 +137,7 @@ class PummelPartyRoom extends Room {
 
     this.onMessage("lobby_rules", (client, raw) => {
       if (!this._isLobbyHost(client)) return
-      const next = normalizeRules(raw)
+      const next = { ...normalizeRules(raw), mode: "board" }
       if ([...this.state.players.values()].some(p => p.slot >= next.maxPlayers)) return
       this._rules = next
       this.state.rules = JSON.stringify(next)
@@ -190,7 +188,6 @@ class PummelPartyRoom extends Room {
       const log=JSON.parse(this.state.chat)
       this.state.chat=JSON.stringify([...log,{name:p.name,text}].slice(-24))
     })
-    this.onMessage("mini_hit", (client,data) => this._miniHit(client.sessionId,data?.target))
     this.onMessage("start_match", (client) => {
       if (!this._isLobbyHost(client) || this.state.finished) return
       const slots=[...this.state.players.values()].filter(p=>p.slot>=0)
@@ -205,8 +202,7 @@ class PummelPartyRoom extends Room {
         p.hp=DEFAULT_MAX_HP; p.keys=DEFAULT_START_KEYS; p.goblets=0; p.nodeId=0
         this._syncSeat(sid,p)
       })
-      if(this._rules.mode==='mini') this._startMini()
-      else this._setBoardTurn(ordered[0])
+      this._setBoardTurn(ordered[0])
     })
 
     this.onMessage("roll_dice", (client) => {
@@ -268,7 +264,7 @@ class PummelPartyRoom extends Room {
     }
   }
   _roll(sid) {
-    if(this.state.phase!=='playing'||this.state.finished||this.state.miniPhase||sid!==this.state.turnSessionId)return
+    if(this.state.phase!=='playing'||this.state.finished||sid!==this.state.turnSessionId)return
       const player = this.state.players.get(sid)
       if (!player) return
 
@@ -340,50 +336,6 @@ class PummelPartyRoom extends Room {
 
       this._advanceTurn()
   }
-  _startMini() {
-    if(this.state.phase!=='playing')return
-    this.state.turnSessionId=''
-    this.state.miniPhase='wait'
-    this.state.miniKind=this.state.round%2===1?'cannon':'chest'
-    this.state.miniTarget=-1
-    this.state.miniHits='[]'
-    this._hitOrder=[]
-    this.state.lastEvent=this.state.miniKind==='chest'?'留意闪亮的宝箱……':'炮口正在装填……绿灯亮起再开炮！'
-    this._miniTimer=this.clock.setTimeout(()=>{
-      if(this.state.phase!=='playing'||this.state.miniPhase!=='wait')return
-      this.state.miniPhase='fire'
-      const chest=this.state.miniKind==='chest'
-      this.state.miniTarget=chest?Math.floor(Math.random()*6):-1
-      this.state.lastEvent=chest?'点亮的宝箱出现了，抢先打开它！':'开炮！'
-      this.state.players.forEach((p,sid)=>{
-        if(p.bot&&p.slot>=0)this.clock.setTimeout(()=>this._miniHit(sid,this.state.miniTarget),[660,460,280][p.difficulty]+Math.random()*420)
-      })
-      this._miniTimer=this.clock.setTimeout(()=>this._settleMini(),3400)
-    },1600+Math.random()*2100)
-  }
-  _miniHit(sid,target) {
-    const p=this.state.players.get(sid)
-    if(this.state.miniPhase!=='fire'||!p?.online||p.slot<0||this._hitOrder.includes(sid))return
-    if(this.state.miniKind==='chest'&&target!==this.state.miniTarget)return
-    this._hitOrder.push(sid)
-    this.state.miniHits=JSON.stringify(this._hitOrder)
-    if(this._hitOrder.length>=this._getOrderedOnlineSessions().length)this._settleMini()
-  }
-  _settleMini() {
-    if(this.state.miniPhase!=='fire')return
-    this._miniTimer?.clear()
-    this.state.miniPhase='result'
-    const winner=this.state.players.get(this._hitOrder[0])
-    if(winner){winner.goblets+=1;this._syncSeat(this._hitOrder[0],winner)}
-    this.state.lastEvent=winner?`${winner.name} 抢先${this.state.miniKind==='chest'?'开箱':'开炮'}，获得 1 座奖杯！`:'本局无人命中。'
-    this._miniTimer=this.clock.setTimeout(()=>{
-      if(this.state.phase!=='playing')return
-      if(this.state.round>=this._rules.minigames){this._finishByRanking();return}
-      this.state.round+=1
-      this._startMini()
-    },2400)
-  }
-
   onJoin(client, options, auth) {
     const trustedId = String(auth?.player_id || auth?.uid || client.sessionId)
     this._bindings.set(client.sessionId, trustedId)
@@ -513,8 +465,7 @@ class PummelPartyRoom extends Room {
   }
 
   _finishMatch(winnerSid, winnerName, reason) {
-    this._turnTimer?.clear();this._miniTimer?.clear()
-    this.state.miniPhase=""
+    this._turnTimer?.clear()
     this.state.turnSessionId=""
     this.state.phase = "finished"
     this.state.finished = true

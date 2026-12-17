@@ -105,11 +105,11 @@ npm run dev:lan
 
 ### 新增小游戏
 
-从[小游戏内核 V2 插件开发指南](docs/minigame-plugin-guide.md)开始。指南以「星光争夺」为例，包含第四款游戏的接入步骤、定向验证命令和阶段 07 验收边界。
+首款插件是[跳跃尖刺](src/minigames/plugins/spike_jump/manifest.json)。单机大厅加 AI 后选择「仅限迷你游戏」，或在棋盘一轮结束后进入。2 至 8 名玩家共用石台，点左侧蹲避金筒，点右侧跳过银筒。电脑也能点击，或用 Space 跳、F / Shift 蹲。蹲下约 0.47 秒后自动站起，长按不续蹲。成功躲过才加 1 分，被击中退一步且不得分，第四次击中落入岩浆。出局锁分，60 秒结束后按得分排名。新插件接入见[小游戏内核 V2 插件开发指南](docs/minigame-plugin-guide.md)。没有插件时棋盘直接换轮，纯小游戏入口会隐藏。
 
 新建 `src/minigames/plugins/<id>/`，目录名即 id（小写字母开头，仅小写字母、数字、下划线，共 2 至 48 位）。Vite 开发、构建与独立服务端启动时使用同一个目录扫描器。新增目录或修改清单后重启开发端和服务端，生产端重新构建；不需要手改白名单。
 
-- `manifest.json`：双端唯一元数据，参考 `cannon_circle/manifest.json`。必填 `id/name/icon/goal/hint`、正整数 `version`、`minPlayers/maxPlayers`（2 至 8）、有限正数 `durationSec`、布尔值 `enabled`、整数 `order`（升序，同值按 ID 排序）、`scoring`（`survival` 或 `score`）、`inputLayout`（`move`、`move_actions` 或 `action`）。有动作的布局须声明 `actions.primary` 或 `actions.secondary` 的显示文本。`camera` 可选。
+- `manifest.json`：双端唯一元数据，参考开发指南里的清单示例。必填 `id/name/icon/goal/hint`、正整数 `version`、`minPlayers/maxPlayers`（2 至 8）、有限正数 `durationSec`、布尔值 `enabled`、整数 `order`（升序，同值按 ID 排序）、`scoring`（`survival` 或 `score`）、`inputLayout`（`move`、`move_actions` 或 `action`）。有动作的布局须声明 `actions.primary` 或 `actions.secondary` 的显示文本。`camera` 可选。
 - `simulation.mjs`：纯模拟入口，具名导出 `createMinigame`、`stepMinigame`，签名沿用 `src/domain/minigame-simulation.d.mts`；不引用表现层、DOM 或音效。所有共享插件均须提供此入口，没有按 ID 回退的旧模拟。可选 `bot.mjs` 供插件自行导入，不参与清单判定。
 - `session.ts`：`export default definePresentation((ctx) => ({ present(dt, time, frame) { /* ... */ } }))`。表现只读 `frame.state` 和本次新增的 `frame.events`（淘汰、结束），不调用模拟、排名或发奖。镜头、角色位置和释放钩子仍可选。
 
@@ -118,21 +118,15 @@ npm run dev:lan
 - 场景对象加到 `ctx.root`（场地本地坐标），其中网格自带的几何体与材质由宿主在局末释放；临时对象用 `ctx.disposeObject`。共享纹理从 `ctx.textures` 取用，勿释放。角色用 `ctx.spawnCharacter(id)`，由宿主释放。
 - 模拟初始化和步进使用本局逻辑随机流；`ctx.random()` 仅用于表现，`ctx.sfx(name)` 用于音效。异步工作和监听绑定 `ctx.signal`，定时器等自有资源用 `ctx.onDispose` 注册清理。
 
-#### 现有玩法迁移（阶段 05）
-
-- 加农炮圈、碎裂方块按原顺序轮换，各自的场地、运动参数、判定、AI 和表现均在对应插件目录。共享层负责固定步进、通用运动与结算，不依赖具体插件。
-- 时长以 `manifest.json` 的 `durationSec` 为默认值（加农炮圈、碎裂方块各 14 秒，星光争夺 30 秒）。单机快速模式覆盖为 5.8 秒；联机仅在服务端显式提供 `boardRules.minigame.durationSec` 时覆盖清单值，客户端使用权威快照中的时长。
-- `node --test tests/minigame-migration.test.mjs` 比较迁移前固定种子下的关键帧、名次、奖励和行动顺序。`node tools/smoke-minigame-migration.mjs` 用桌面棋盘和手机横屏模拟检查本机核心流程。
-
 #### 逻辑帧输入（阶段 03）
 
-- `move` 仅移动，`move_actions` 为移动加声明的动作，`action` 只允许一个动作且隐藏摇杆。键盘保留 WASD/方向键、Space（主动作）、F/Shift（副动作）；触屏可拖动摇杆或点按方向，同时按动作键。
+- `move` 仅移动，`move_actions` 为移动加声明的动作，`action` 隐藏摇杆，可声明一至两个动作。所有设备均显示屏幕控件，无摇杆双键默认左主右副，`leftAction: "secondary"` 可交换两侧。键盘保留 WASD/方向键、Space（主动作）、F/Shift（副动作），界面不显示键位说明。
 - 本机每个 60 Hz 逻辑帧读取一次 `MinigameIntent`。移动向量 `moveX/moveZ` 在单位圆内；`primary/secondary` 为当前按住状态，`Pressed` 和 `Released` 后缀表示本帧按下、松开。帧间短按两者可同时为真，跳跃读取 `primaryPressed`。AI 使用相同表示。`aimX/aimZ` 是可选的本地瞄准输入，未配置第二个摇杆。
 - 联机客户端仍每 100 ms 只发送原四字段，主动作按一次发送一次脉冲。运行 `node tools/smoke-minigame-input.mjs` 可用本机 Edge 检查桌面与手机横屏模拟，不启动联机比赛。
 
 #### 共享时钟与生命周期（阶段 02）
 
-- 单机由棋盘控制器预载插件、等待宿主角色就绪（最多 90 秒），再启动介绍倒计时（普通 2 秒、快速 0.85 秒）。提前点击开始会等到就绪。联机由服务端维护原有代次和 `loading → intro → playing → result`，介绍含倒计时；客户端只报就绪、提交意图、显示快照。
+- 宿主等待角色与插件场景 `ready`，随后播放独立的 `preview(dt,time)`。单机 AI 自动准备，真人确认后开始。联机由服务端维护 `loading → intro → playing → result`，客户端在加载完成且玩家确认后才报就绪，全部就绪后进入 3 秒介绍期。预览不推进正式模拟。
 - 沿用应用帧循环或服务端调度，不新增循环。每局一个 60 Hz 固定时钟，单次单机最多 3 步、服务端最多 15 步，超出部分丢弃。单机设置暂停、失焦和后台期间不推进，恢复时不补后台时间；联机服务端不停，客户端恢复后读快照。加载超时按实际时间，游玩超时按逻辑帧，最后一步由规则给出结果；超时仍无结果视为异常。
 - 单机由宿主把结束事件与最后一帧交给表现，成功返回后最多一次通知棋盘结算；不另加演出延时。联机结算和结果窗口只归服务端。离开结果、切换或退出时宿主中断本局任务、卸载监听并释放角色和场地。旧代次回调失效。
 - 单机启动或运行失败返回主菜单，保留已有检查点；联机加载失败或服务端模拟异常终止该局并返回大厅，不按半途状态发奖。开局后单个客户端的表现故障不能改变服务端判定。
@@ -141,7 +135,7 @@ npm run dev:lan
 
 保留单机大厅、AI、棋盘道具与回合、3D 小游戏、角色外观及动画检视、领奖台和浏览器本机存档。单机与独立联机共用四季星岛。`maxPlayers` 是房间容量，不是开局必须满额：容量选项仍为4–8，默认8；至少2名入座玩家即可单机开局（真人+AI可计，至少1名真人且真人在线），站立成员不计，不额外要求大厅「就绪」。未满员对局仍支持整轮检查点存档/恢复，空席不生成参赛者。
 
-走到岔路时，点击棋盘上的数字标记，也可按对应数字键。金色虚线标出通向宝箱的推荐路线。点击「全局视角」或按 E 切换镜头。手机用单指拖动、双指缩放地图。加农炮圈和碎裂方块使用左下角摇杆和右下角跳跃键，星光争夺只需摇杆。电脑可拖动棋盘或用方向键、WASD 平移，滚轮缩放。
+走到岔路时，点击棋盘上的数字标记，也可按对应数字键。金色虚线标出通向宝箱的推荐路线。点击「全局视角」或按 E 切换镜头。手机用单指拖动、双指缩放地图。小游戏的摇杆和动作按钮按各自的清单显示。电脑可拖动棋盘或用方向键、WASD 平移，滚轮缩放。
 
 主菜单、棋盘和小游戏均可打开「设置」。画质控制 3D 渲染分辨率及实时阴影，自动模式在触屏设备上使用流畅画质。设置保存在当前浏览器。
 
@@ -200,7 +194,7 @@ npm run dev:lan
 - 单机不是受限模式：核心`local`策略发出事件，以`arrival_pending`允许现有武器补给，`extension_pending`接单机道具格/血潮/沙虫，以`round_pending`接原小游戏、奖励与下一轮排序。核辐射/血潮/沙虫回合前效果、道具攻击与动画、AI决策、小游戏和终局仍为单机扩展，未迁为联机能力；它们通过本地状态同步接核心，不另算基础移动/落格。单机保留触屏和角色动画；存档仍为整轮检查点而非任意动画中途快照，兼容无扩展旧档，新增保存/校验死神契约、掉落钥匙及补给倒计时。掉落外观偏移不消耗规则RNG。
 - 确定性对照：两图各24回合，以相同种子/命令比较本地屏障策略与服务器每步的玩家、宝箱、死神、掉落、骰点/余步、回合和当前玩家；对照关闭单机专属道具/机关/小游戏，与C1能力范围相同，不声称单机扩展已与联机等价。另执行实际GameSession适配器验证AI席位轮转、整轮屏障和重复动画确认不重复扣费。
 
-单机浏览器验收：`node tools/smoke-maps.mjs`使用存档fixture定位两图分岔、死神契约、宝箱与海盗大炮、血潮、废墟复活/沙虫，实际点击UI并保留移动速度/避让断言；不是所有稀有事件都自然随机走到。`node tools/smoke-minigames.mjs`覆盖两款小游戏，并以固定RNG缩短棋盘四人完整轮转→小游戏→领奖台串联。存档扩展读写和畸形输入另有Node测试。尚未逐件验证所有单机道具组合及多轮长局，不把这些脚本等同于穷尽玩法验收。
+单机浏览器验收：`node tools/smoke-maps.mjs`使用存档fixture定位两图分岔、死神契约、宝箱与海盗大炮、血潮、废墟复活/沙虫，实际点击UI并保留移动速度/避让断言；不是所有稀有事件都自然随机走到。`node tools/smoke-minigames.mjs`以固定骰点确认没有小游戏时棋盘仍能换轮并进入领奖台。存档扩展读写和畸形输入另有Node测试。尚未逐件验证所有单机道具组合及多轮长局，不把这些脚本等同于穷尽玩法验收。
 
 验收命令：`npm run check`；已有服务运行时 `C1=1 node tools/smoke-network-board.mjs`（Git Bash）验证两个独立浏览器上下文、两图各连续6次玩家回合，并执行B加载失败/取消/准备和真实socket恢复；无`C1`环境变量仍验收旧移动实验。纯测试两图各24回合；真实WebSocket两图各8回合、合法操作/超时、重复旧窗口、await_roll/branch_choice/moving/landing_pending断线恢复。交互特殊格的确定性测试使用地图fixture，不伪称都由浏览器自然走到。手机尺寸/触摸模拟不是真机；Android/iPhone、长期弱网及30分钟稳定性仍未验证。
 
@@ -245,7 +239,7 @@ npm run dev:lan
 
 ### 服务端编排、输入与可信结算
 
-`network-minigame.mjs`由`network-session.mjs`调用：C2棋盘每位玩家完成一回合→`round_pending`整轮屏障→按轮换选择加农炮圈/碎裂方块→资源加载（最多90秒）→全员ready→3秒intro→playing→5秒result→奖励与新顺序返回棋盘。奖励进入result时由服务器且仅一次提交：钥匙按现有15/10/6/3规则，前三名按现有普通池名次门槛随机道具，同名次共用同道具；下一轮按小游戏名次行动，回合前污染/血潮/沙虫在返回后只处理一次。
+`network-minigame.mjs`由`network-session.mjs`调用：每位玩家完成一回合→`round_pending`整轮屏障→按轮换选择适合当前人数的插件（没有可用插件时沿用顺序直接换轮或结算）→资源加载及玩家准备（总计最多90秒）→全员ready→3秒intro→playing→5秒result→奖励与新顺序返回棋盘。服务端进入 result 时只发奖一次，按 `参赛人数 - 名次 + 1` 发钥匙，除末名外每人获得一个普通道具，并列同奖。下一轮按结算顺序行动，回合前污染/血潮/沙虫在返回后只处理一次。
 
 客户端只提交 `minigame_input { generation, tick, intent: { moveX, moveZ, primary, secondary } }`。身份仅来自连接绑定，不接受playerId、位置、伤害、淘汰或分数。现有协议序列与每连接令牌桶继续生效（默认15条/秒、突发30），小游戏再限制同人输入间隔至少60ms；客户端按100ms发送。移动必须有限且向量长度≤1，动作必须布尔；严格字段、本人参与者、阶段、代次、tick范围（落后最多30步、领先最多6步）校验。不超过300ms无新输入即清空，避免粘键；客户端时间不推进服务器。
 

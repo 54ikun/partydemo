@@ -5,10 +5,21 @@ import { createMinigameSettlement } from './minigame-rewards.mjs';
 import { preTurn, roundExtensions } from './board-items.mjs';
 import { continueNetworkRound } from './board-turns.mjs';
 
-const { entries: catalog } = await discoverMinigames();
+const { entries: defaultCatalog } = await discoverMinigames();
+
+export function resumeBoardRound(board, deps, time, order = board.order) {
+  if (board.c4) roundExtensions(board, deps);
+  board.order = order;
+  board.turnSessionId = order[0];
+  board.trace = [board.players[board.turnSessionId].nodeId];
+  preTurn(board, board.turnSessionId, deps);
+  continueNetworkRound(board, time);
+}
 
 /** 仅服务端会话持有输入、随机流和时钟，不进入公开快照。 */
 export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }) {
+  const catalog = rules.catalog ?? defaultCatalog;
+  const poolFor = count => catalog.filter(entry => supportsPlayers(entry.manifest, count));
   let current = null, runtime = null, lastTime = 0;
   let settle = null, nextOrder = null;
   const inputs = new Map(), received = new Map();
@@ -26,12 +37,13 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
   }
   return {
     clear, reset,
+    hasGameFor: count => poolFor(count).length > 0,
     get state() { return current; },
     begin(board, roster) {
       reset();
       const seed = Math.floor(random() * 2 ** 32);
       const ids = Object.values(roster).filter(p => p.slot >= 0).sort((a,b) => a.slot-b.slot).map(p => p.sessionId);
-      const pool = catalog.filter(entry => supportsPlayers(entry.manifest, ids.length));
+      const pool = poolFor(ids.length);
       if (!pool.length) return false;
       const { manifest, simulation } = pool[(board.round - 2) % pool.length];
       try {
@@ -110,11 +122,7 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
       }
       if (time < current.deadline) return false;
       if (board.c4 && board.round > board.matchRules.rounds) return 'finished';
-      if (board.c4) roundExtensions(board, deps);
-      board.order = nextOrder;
-      board.turnSessionId = board.order[0];
-      board.trace = [board.players[board.turnSessionId].nodeId];
-      preTurn(board, board.turnSessionId, deps); continueNetworkRound(board, time);
+      resumeBoardRound(board, deps, time, nextOrder);
       reset();
       return true;
     },

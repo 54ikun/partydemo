@@ -7,7 +7,7 @@ export const MINIGAME_ITEM_MIN_RANK = Object.freeze({
   cactus_disguise: 2, key_magnet: 2, star_pouch: 3, spring_boots: 2,
 });
 
-// Keep the original three draws, including when a tie skips a rank.
+// From rank three onwards the whole ordinary item pool is open.
 const pools = [1, 2, 3].map(rank => NORMAL_ITEMS.filter(item => MINIGAME_ITEM_MIN_RANK[item] <= rank));
 
 /** Host-only, one closure per round. The plugin never sees the recipients. */
@@ -23,14 +23,18 @@ export function createMinigameSettlement(participants, scoring, random) {
     for (const player of players.values()) {
       if (!Number.isFinite(player?.keys) || !Array.isArray(player.items)) throw new Error('小游戏奖励对象无效');
     }
-    const items = pools.map(pool => {
-      const item = pool[Math.floor(random() * pool.length)];
-      if (!item) throw new Error('小游戏道具抽取失败');
-      return item;
+    const lastRank = result.standings.at(-1).rank;
+    const items = new Map();
+    const rewards = result.standings.map(s => {
+      // 并列末名都不领道具；全员并列第一时按冠军处理。
+      if ((s.rank === 1 || s.rank !== lastRank) && !items.has(s.rank)) {
+        const pool = pools[Math.min(s.rank, pools.length) - 1];
+        const item = pool[Math.floor(random() * pool.length)];
+        if (!item) throw new Error('小游戏道具抽取失败');
+        items.set(s.rank, item);
+      }
+      return { ...s, keysAwarded: minigameKeys(s.rank, ids.length), itemAwarded: items.get(s.rank) ?? null };
     });
-    const rewards = result.standings.map(s => ({
-      ...s, keysAwarded: minigameKeys(s.rank), itemAwarded: items[s.rank - 1] ?? null,
-    }));
 
     settled = true;
     for (const reward of rewards) {

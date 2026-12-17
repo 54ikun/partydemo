@@ -29,6 +29,7 @@ function colyseusCspSafePlugin(): Plugin {
 
 export default defineConfig({
   base: './',
+  optimizeDeps: { include: ['lucide'] },
   plugins: [colyseusCspSafePlugin(), minigameCatalogPlugin()],
   server: {
     host: '127.0.0.1', port: 5174, strictPort: true,

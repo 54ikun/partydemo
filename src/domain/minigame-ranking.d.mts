@@ -6,6 +6,6 @@ export interface MinigameResult {
   stats: Array<{ playerId: number; jumps: number; won: boolean; lost: boolean }>;
   order: number[];
 }
-export function assertParticipants(expected: readonly number[], actual?: readonly number[]): void;
-export function rankMinigame(entries: readonly MinigameRankEntry[], scoring: Scoring, elapsed: number, participants?: readonly number[]): MinigameRank[];
+export function assertParticipants(expected: readonly number[], actual?: readonly number[], practice?: boolean): void;
+export function rankMinigame(entries: readonly MinigameRankEntry[], scoring: Scoring, elapsed: number, participants?: readonly number[], practice?: boolean): MinigameRank[];
 export function minigameResult(standings: readonly MinigameRank[], participants: readonly number[], scoring: Scoring): MinigameResult;

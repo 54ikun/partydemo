@@ -20,7 +20,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "check": "npm run test && npm run build",
-    "test:smoke": "node tools/smoke.mjs && node tools/smoke-minigames.mjs",
+    "test:smoke": "node tools/smoke.mjs && node tools/smoke-minigame-input.mjs",
     "test:stage-a": "node tools/smoke-stage-a.mjs",
     "assets:mobile": "node tools/build-mobile-maps.mjs"
   },
@@ -29,6 +29,7 @@
     "@colyseus/sdk": "0.17.43",
     "@colyseus/ws-transport": "0.17.13",
     "express": "5.3.0",
+    "lucide": "1.91.0",
     "three": "0.185.1"
   },
   "devDependencies": {

@@ -1,64 +1,67 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-const artifacts = fileURLToPath(new URL('../test-results/', import.meta.url));
-await mkdir(artifacts, { recursive: true });
+
 const browser = await chromium.launch({ headless: true, channel: process.env.BROWSER_CHANNEL || 'msedge' });
-const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  page.on('pageerror', e => errors.push(e.message));
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   await page.goto(process.env.GAME_URL || 'http://127.0.0.1:5174');
   await page.getByRole('button', { name: '进入游戏', exact: true }).click();
   await page.waitForFunction(() => window.__GAME_PROBE__?.snapshot().ready);
   await page.getByRole('button', { name: /单机.*进入本地大厅/ }).click();
-  await page.locator('[data-rule="maxPlayers"]').selectOption('4');
-  await page.locator('[data-rule="mode"]').selectOption('mini');
-  await page.locator('[data-rule="minigames"]').selectOption('2');
-  for (let i = 0; i < 3; i++) await page.locator('[data-pl="add"]').click();
-  await page.locator('[data-pl="ready"]').click();
-  await page.locator('[data-pl="start"]').click();
-  const kinds = [];
-  for (let i = 0; i < 2; i++) {
-    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'minigame_intro', { timeout: 60000 });
-    kinds.push(await page.evaluate(() => window.__GAME_PROBE__.snapshot().game.minigameId));
-    await page.locator('#btn-minigame-start').click();
-    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'minigame_play');
-    await page.mouse.click(10, 100);
-    await page.keyboard.down('KeyD');
-    await page.keyboard.press('Space');
-    await page.keyboard.up('KeyD');
-    await page.screenshot({ path: artifacts + `/04-minigame-${i + 1}.png` });
-    await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'minigame_result', { timeout: 90000 });
-    await page.locator('#btn-minigame-continue').click();
-  }
-  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'podium', { timeout: 30000 });
-  await page.screenshot({ path: artifacts + '/05-podium.png' });
-  const game = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
-  assert.equal(game.minigamesCompleted, 2);
-  assert.equal(errors.length, 0, errors.join('\n'));
-  console.log(JSON.stringify({ kinds, phase: game.phase, completed: game.minigamesCompleted, errors }));
-  await page.locator('#btn-podium-home').click();
-  await page.getByRole('button', { name: /单机.*进入本地大厅/ }).click();
-  await page.locator('[data-rule="mode"]').selectOption('board');
-  await page.locator('[data-rule="rounds"]').selectOption('1');
-  // 固定骰子只为缩短完整棋盘→AI轮转→小游戏串联，不替换核心或动画。
+  const game = () => page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
+  const hasPool = !!await page.locator('[data-rule="mode"] option[value="mini"]').count();
+  if (!hasPool) await page.getByText('暂无可用迷你游戏，可正常游玩图板游戏。').waitFor();
+  await page.locator('[data-rule="rounds"]').selectOption('2');
+  await page.locator('[data-rule="trophies"]').selectOption('20');
+  await page.locator('[data-rule="fastWalk"]').check();
+  await page.locator('[data-pl="add"]').click();
   await page.evaluate(() => { Math.random = () => 0; });
   await page.locator('[data-pl="start"]').click();
-  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn');
-  for (let action = 0; action < 100; action++) {
-    const state = await page.evaluate(() => window.__GAME_PROBE__.snapshot().game);
-    if (state.phase !== 'board_turn') break;
+  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'board_turn', null, { timeout: 60000 });
+  let sawSecondRound = false;
+  let winner;
+  for (let action = 0; action < 160; action++) {
+    const state = await game();
+    if (hasPool && state.phase === 'minigame_intro') {
+      await page.locator('#btn-minigame-start:enabled').click();
+      await page.locator('#btn-minigame-continue').waitFor({timeout: (state.minigameDuration*2+15)*1000});
+      const result = await game();
+      assert.equal(result.minigamesCompleted,1);
+      assert.equal(result.minigameStandings.length,2);
+      winner = result.minigameStandings[0].playerId;
+      await page.locator('#btn-minigame-continue').click();
+      const next = await game();
+      assert.equal(next.phase,'board_turn');
+      assert.equal(next.activePlayerId,winner);
+      assert.equal(next.round,2);
+      sawSecondRound = true;
+      break;
+    }
+    if (!hasPool) {
+      assert.equal(state.minigamesCompleted, 0);
+      assert.doesNotMatch(state.phase, /^minigame_/);
+    }
+    if (state.phase === 'podium') break;
+    if (state.round === 2) sawSecondRound = true;
     const route = page.locator('[data-board-route="0"]:visible').first();
+    const dice = page.locator('#btn-roll-dice:visible:enabled');
     if (await route.count()) await route.click();
-    else if (await page.locator('#btn-roll-dice:visible:enabled').count()) await page.locator('#btn-roll-dice').click();
+    else if (await dice.count()) await dice.click();
     const frame = await page.evaluate(() => window.__GAME_PROBE__.snapshot().frameCount);
-    await page.waitForFunction(frame => window.__GAME_PROBE__.snapshot().frameCount >= frame + 30, frame);
+    await page.waitForFunction(n => window.__GAME_PROBE__.snapshot().frameCount >= n + 20, frame);
   }
-  await page.waitForFunction(() => ['minigame_intro','minigame_play','minigame_result'].includes(window.__GAME_PROBE__.snapshot().game.phase), { timeout: 60000 });
-  assert.equal((await page.evaluate(() => window.__GAME_PROBE__.snapshot().game)).totalTurnsTaken, 4);
-  await page.waitForFunction(() => window.__GAME_PROBE__.snapshot().game.phase === 'podium', { timeout: 60000 });
-  assert.equal(errors.length, 0, errors.join('\n'));
-  console.log('棋盘完整四人回合→小游戏→领奖台串联通过');
-} finally { await browser.close(); }
+  assert.ok(sawSecondRound, '应进入第 2 棋盘回合');
+  if (hasPool) {
+    assert.notEqual(winner,undefined);
+    console.log('单机棋盘：已按小游戏结果进入第 2 轮，首位玩家 ID',winner);
+  } else {
+    assert.equal((await game()).phase, 'podium');
+    assert.equal((await game()).totalTurnsTaken, 4);
+    console.log('空小游戏池：单机真人 + AI 正常完成两轮棋盘并进入领奖台');
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

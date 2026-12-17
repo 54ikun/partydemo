@@ -191,7 +191,8 @@ export function createGameApp(container: HTMLElement): GameApp {
 
   function drawFrame(showWorld: boolean): void {
     if (disposed || contextLost || inactive) return;
-    world.draw(showWorld, elapsedTime, controller.isBloodTideActive(), controller.isOverviewCameraActive(), controller.getRenderBoardMap());
+    world.draw(showWorld, elapsedTime, controller.isBloodTideActive(), controller.isOverviewCameraActive(),
+      controller.getRenderBoardMap(), controller.getRenderCamera());
     frameCount += 1;
   }
 

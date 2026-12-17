@@ -87,7 +87,7 @@ export function createGameScene(canvas: HTMLCanvasElement, touch: boolean) {
 
   return {
     renderer, scene, camera, prepareEnvironment, setShadowSize,
-    draw(showWorld: boolean, elapsedTime: number, bloodTide: boolean, overview: boolean, boardMap: BoardMapId | null): void {
+    draw(showWorld: boolean, elapsedTime: number, bloodTide: boolean, overview: boolean, boardMap: BoardMapId | null, renderCamera: THREE.Camera): void {
       const islands = showWorld && boardMap === 'astral';
       if (islands !== islandLighting) applyLighting(islands);
       if (showWorld && environment) {
@@ -101,7 +101,7 @@ export function createGameScene(canvas: HTMLCanvasElement, touch: boolean) {
           environment.skyDome.position.copy(camera.position);
         }
       }
-      renderer.render(showWorld ? scene : menuScene, camera);
+      renderer.render(showWorld ? scene : menuScene, showWorld ? renderCamera : camera);
     },
     dispose(): void {
       environment?.dispose();

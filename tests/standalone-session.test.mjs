@@ -130,13 +130,14 @@ test('实际GameSession复用核心且动画确认不重复扣费；本地AI席�
   assert.equal(session.state.completedTurns, 2); assert.equal(session.state.phase, 'round_pending');
 });
 
-function setupPartyLobby() {
+function setupPartyLobby(minigames = [{ name: '测试玩法' }]) {
   const source = readFileSync(new URL('../src/game/partyLobby.ts', import.meta.url), 'utf8');
   const exports = {}, commands = [], matches = [];
   const maps = { astral: {name:'四季星岛',description:''} };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    exports, structuredClone, URL, location: { pathname:'/', origin:'http://127.0.0.1' }, document: { activeElement:null },
-    require: name => name.includes('lobby-rules') ? lobbyRules : name.includes('boardMaps') ? {BOARD_MAPS:maps,boardAssetUrl:()=>''} : {},
+    exports, structuredClone, URL, HTMLInputElement: class {}, location: { pathname:'/', origin:'http://127.0.0.1' }, document: { activeElement:null },
+    require: name => name.includes('lobby-rules') ? lobbyRules : name.includes('boardMaps') ? {BOARD_MAPS:maps,boardAssetUrl:()=>''}
+      : name.includes('registry') ? { listMinigames: () => minigames } : {},
   });
   const lobby = new exports.PartyLobby({sendLobby:(...args)=>commands.push(args),sendToggleReady:()=>commands.push(['toggle_ready']),sendStartMatch:()=>assert.fail('不应调用旧开局命令')}, {get:()=>''}, match=>matches.push(match), ()=>{});
   const root = {innerHTML:'',contains:()=>false,classList:{add(){},remove(){}},querySelectorAll:()=>[],querySelector:()=>null};
@@ -149,6 +150,20 @@ function setupPartyLobby() {
   const change = (key,value) => root.onchange({target:{closest:()=>({dataset:{rule:key},value})}});
   return {lobby,root,commands,matches,buttons,click,change};
 }
+
+test('单机空小游戏目录隐藏纯小游戏入口，但棋盘仍可开局', () => {
+  const { lobby, root, matches, buttons, click } = setupPartyLobby([]);
+  lobby.enterLocal();
+  lobby.render(root,null);
+  assert.match(root.innerHTML,/暂无可用迷你游戏/);
+  assert.doesNotMatch(root.innerHTML,/value="mini"/);
+  click('rules');
+  assert.ok(!buttons().some(btn => btn.dataset.arg === 'minigames'));
+  click('close');
+  click('add');
+  click('start');
+  assert.equal(matches[0]?.rules.mode,'board');
+});
 
 test('实际PartyLobby联机仅显示开始比赛，发送棋盘command并保留房主、ready和入座限制', () => {
   const env = setupPartyLobby(); const {lobby,root,commands,buttons,click,change} = env;

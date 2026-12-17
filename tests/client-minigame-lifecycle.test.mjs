@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
 import * as manifestRules from '../src/domain/minigame-manifest.mjs';
 import { createMinigameSettlement } from '../src/domain/minigame-rewards.mjs';
 
@@ -17,7 +18,7 @@ function setup(dependencies = {}) {
   const exports = {};
   const source = readFileSync(new URL('../src/game/boardController.ts', import.meta.url), 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    exports,
+    exports, AbortController,
     require: () => ({ MathUtils: { degToRad: n => n * Math.PI / 180 }, preloadMinigames: () => preload.promise, ...dependencies }),
   });
   const controller = Object.create(exports.BoardController.prototype);
@@ -32,6 +33,86 @@ function setup(dependencies = {}) {
   });
   return { controller, preload, ready, commands, starts };
 }
+
+test('单人练习只加载选择项；旧加载、重复开局和旧结算不影响重试或棋盘', async () => {
+  const loaded = [];
+  const { controller, starts, preload, ready } = setup({
+    COLORS: ['#44ccaa'], GAME_CONFIG: { maxHp: 30 }, sound: { click() {}, chestFanfare() {} },
+    listPracticeGames: () => [{ id: 'first' }, { id: 'chosen' }],
+    preloadMinigames: ids => { loaded.push(...ids); return preload.promise; },
+    getLoadedMinigame: () => true, withLoadDeadline: task => task,
+    createMinigameSettlement: assert.fail, saveCheckpoint: assert.fail,
+  });
+  const boardPlayers = [{ id: 0, keys: 32 }, { id: 1, keys: 7 }];
+  Object.assign(controller, {
+    phase: 'title', menuView: 'practice', authoritativeBoard: null, onlineMinigame: null,
+    localMinigameGeneration: 0, nextMinigameIdx: 5, players: boardPlayers, turnOrder: [1, 0],
+    boardVisuals: null, rigs: new Map(), previewAnchor: {}, lobbyMatch: {},
+    updateCamera() {}, prepareEnvironment() {},
+  });
+  Object.assign(controller.minigameEngine, { beginPlay: () => true, stopAndHide() {} });
+  const profile = { name: '玩家', look: { color: 0 } };
+  controller.launchPractice('first', profile);
+  controller.launchPractice('first', profile);
+  controller.returnToMainMenu('practice');
+  controller.launchPractice('chosen', profile);
+  preload.resolve(); await flush();
+  assert.deepEqual(loaded, ['first', 'chosen']);
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0][0], 'chosen');
+  assert.equal(starts[0][1].length, 1);
+  assert.equal(starts[0][3].practice, true);
+  assert.equal(starts[0][3].durationSec, undefined);
+  ready.resolve(); await flush();
+  controller.beginMinigamePlay();
+  controller.restartPractice(); await flush();
+  starts[0][2]([]);
+  assert.equal(controller.phase, 'minigame_play');
+  starts[1][2]([{ playerId: 0, score: 4 }]);
+  assert.equal(controller.phase, 'minigame_result');
+  assert.equal(controller.practice.standings[0].score, 4);
+  controller.continueAfterMinigame(); await flush();
+  assert.equal(starts.length, 3);
+  assert.equal(controller.phase, 'minigame_play');
+  assert.equal(controller.practice.standings.length, 0);
+  controller.writeCheckpoint();
+  controller.returnToMainMenu();
+  assert.equal(controller.getPlayers(), boardPlayers);
+  assert.equal(controller.nextMinigameIdx, 5);
+  assert.deepEqual(controller.turnOrder, [1, 0]);
+});
+
+test('侧视镜头只在小游戏期间生效，回到棋盘后恢复原投影', () => {
+  const { controller } = setup({ Vector3, OrthographicCamera });
+  const camera = new PerspectiveCamera(46,16/9,.2,900);
+  const original = camera.projectionMatrix.clone();
+  Object.assign(controller, {
+    camera, phase: 'minigame_play', camTargetPos: new Vector3(), camTargetLook: new Vector3(),
+    cameraLook: new Vector3(), cameraYawOffset: 0, isOverviewCameraActive: () => false,
+    rigs: new Map([[0,{root:{position:new Vector3(1,0,2)}}]]), getActivePlayer: () => ({id:0}),
+  });
+  controller.minigameEngine.getCameraPose = () => ({ pos: new Vector3(-25,12,-62), lookAt: new Vector3(0,0,-62), zoom: 2.45 });
+  controller.updateCamera(.016);
+  assert.equal(camera.zoom,2.45);
+  assert.ok(!camera.projectionMatrix.equals(original));
+  controller.minigameEngine.getCameraPose = () => ({ pos: new Vector3(-42,20,-59), lookAt: new Vector3(0,0,-59), orthographicHeight:14 });
+  controller.updateCamera(.016);
+  const parallel=controller.getRenderCamera();
+  assert.ok(parallel.isOrthographicCamera);
+  assert.equal(parallel.top-parallel.bottom,14);
+  const projectedHeight=x=>new Vector3(x,1,-59).project(parallel).y-new Vector3(x,0,-59).project(parallel).y;
+  assert.ok(Math.abs(projectedHeight(6)-projectedHeight(-6))<1e-8);
+  camera.aspect = 2;
+  controller.updateCamera(.016);
+  assert.equal(parallel.right-parallel.left,28);
+  camera.aspect = 16/9;
+  controller.phase = 'board_turn';
+  controller.updateCamera(.016);
+  assert.equal(controller.getRenderCamera(),camera);
+  assert.equal(camera.zoom,1);
+  assert.ok(camera.projectionMatrix.equals(original));
+  assert.deepEqual(controller.cameraLook.toArray(),[1,1.33,2]);
+});
 
 for (const boundary of ['释放控制器', '跨房间同名代次', '切回棋盘']) {
   test(`延迟 import 在${boundary}后返回，不启动旧小游戏`, async () => {
@@ -60,12 +141,18 @@ test('旧角色 ready 在新房间同名代次后成功或失败，均不能污�
   }
 });
 
-test('当前小游戏成功发送 ready，当前失败发送 load_failed', async () => {
+test('联机场地加载完成后等玩家确认准备，失败时发送 load_failed', async () => {
   for (const failure of [false, true]) {
     const env = setup();
     env.controller.projectOnlineMinigame(); env.preload.resolve(); await flush();
     if (failure) env.ready.reject(new Error('角色失败')); else env.ready.resolve();
     await flush();
+    if (!failure) {
+      assert.equal(env.commands.length, 0);
+      env.controller.projectOnlineMinigame();
+      assert.equal(env.commands.length, 0);
+      env.controller.beginMinigamePlay();
+    }
     assert.equal(env.commands.length, 1);
     assert.equal(env.commands[0][0], failure ? 'minigame_load_failed' : 'minigame_ready');
     assert.equal(env.commands[0][1].generation, '1:1');
@@ -97,7 +184,7 @@ test('阶段02 单机提前开始等待 ready，加载期间退出不能重启�
     starts[0][2](standings);
     starts[0][2](standings);
     assert.equal(rewards, exit ? 0 : 1);
-    assert.equal(controller.players[0].keys, exit ? 0 : 15);
+    assert.equal(controller.players[0].keys, exit ? 0 : 2);
   }
 });
 

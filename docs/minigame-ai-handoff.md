@@ -45,7 +45,7 @@
 这是浏览器 3D 派对游戏，已有可用的小游戏内核 V2，不要从零搭框架。客户端是 TypeScript、Three.js、Vite；独立服务端是 Node.js、Colyseus。路径均相对项目根目录（含 `package.json`、`src/`、`tools/`、`ds/`）。
 
 - **单机棋盘**：真人加 AI，全员各完成一次棋盘行动后进入小游戏，结束发奖并按结果决定下轮顺序。**单机纯小游戏**：按设置局数轮换。**独立联机**：真人棋盘比赛，服务端推进规则并发奖，客户端只发意图、显示快照；没有纯小游戏联机入口。
-- **已有插件**：`cannon_circle` 加农炮圈（顺序 10，14 秒，生存，二段跳）；`breaking_blocks` 碎裂方块（20，14 秒，生存，单跳）；`crystal_collect` 星光争夺（30，30 秒，计分，移动拾取）。都支持 2 至 8 人。可读它们的实现作参考，不互相导入。
+- **当前目录**：《跳跃尖刺》`spike_jump` 的 order 为 10，包含 Blender 源文件、场地预览和双键示例。空目录时棋盘照常换轮和结算。格式和接入流程见 [制作指南](minigame-plugin-guide.md)。
 - **不能默认具备**：团队结算、多人共用一台设备、双摇杆瞄准、任意屏幕点选、复杂物理、回放或网络预测。能用现有输入近似时先提替代方案，例如按移动方向释放、两次点按替代长按蓄力。
 
 ## 5. 插件如何接入
@@ -83,9 +83,9 @@ ID 必须等于目录名，匹配 `^[a-z][a-z0-9_]{1,47}$`。版本正整数、�
 | --- | --- |
 | `move` | WASD / 方向键、手机移动摇杆，不写 `actions` |
 | `move_actions` | 移动加一至两个动作。例如 `"actions": {"primary":"冲刺","secondary":"闪避"}` |
-| `action` | 不显示摇杆，只声明一个动作，例如 `"actions": {"primary":"起跳"}` |
+| `action` | 不显示摇杆，声明一至两个动作，例如 `"actions": {"primary":"跳跃","secondary":"蹲下"}`，双键默认左主右副，加 `"leftAction":"secondary"` 可左蹲右跳 |
 
-主动作 Space，副动作 F / Shift，触屏按声明生成按钮。通过 `inputs.get(player.id)` 读取，不用数组下标代替 ID，不在插件重复监听键盘。
+屏幕控件在电脑和手机上都按声明生成，支持鼠标和触摸。键盘保留主动作 Space、副动作 F / Shift，不在游戏中显示键位说明。通过 `inputs.get(player.id)` 读取，不用数组下标代替 ID，不在插件重复监听键盘。
 
 - 本地 `MinigameIntent`：`moveX, moveZ` 为单位圆内向量，正 Z 朝镜头；`primary, secondary` 为按住状态，各有 `Pressed`、`Released` 后缀的单帧边沿。短按可在同帧按下又松开；单次动作读 `primaryPressed`。
 - 联机约每 100 毫秒发送 `{ generation, tick, intent }`，其中 `intent` **仅**有 `moveX, moveZ, primary, secondary`。主动作是按下脉冲，不保证持续按住或精确松手。可选本地 `aimX/aimZ` 不上网。不要把客户端分数、目标判定或额外字段塞进协议。
@@ -150,18 +150,19 @@ export default definePresentation(ctx => {
 | 接口 | 用途与边界 |
 | --- | --- |
 | `definePresentation<Arena>`、`present(dt,time,frame)` | `Arena` 描述额外状态。只读 `frame.state`；`frame.events` 只有 `eliminated` 和 `ended`。自定义拾取等反馈可在状态里短暂保留事件，按帧和对象标识去重。不重新计算规则或调用旧版写接口。 |
+| `ready`、`preview(dt,time)` | 可选的场地加载 Promise 与只读演示钩子；准备页从清单读取 `goal`、`rules`、`actions` 与 `actionHints`。演示不改变正式局。 |
 | `ctx.players`、`ctx.spawnCharacter(id)` | 表现层玩家含 `id/name/control/color/slot`，控制类型为 `local/ai/remote`。角色由宿主释放。 |
 | `ctx.root`、`ctx.textures`、`ctx.disposeObject(obj)` | 场景使用本地坐标。宿主释放根节点内几何体和材质。共享纹理不可销毁；仅提前释放独占临时对象。 |
 | `ctx.durationSec`、`ctx.elapsed()`、`ctx.networked`、`ctx.random()`、`ctx.sfx(name)` | 查询时长和模式；随机只用于表现。音效名取自 SDK 的 `MinigameSfx`，例如 `keyPickup`、`jump`。 |
 | `ctx.signal`、`ctx.onDispose(fn)`、可选 `dispose()` | 中止异步任务，清理监听、定时器、自建纹理、实例缓冲和附加物。每项只释放一次。 |
-| 可选 `getCameraPose(aspect)`、`getPlayerPosition(id)` | 返回本地坐标的 `{ position, lookAt }`（两个 Three.js 向量）或角色 `[x,y,z]`；无结果可返回 `null`。 |
+| 可选 `getCameraPose(aspect, preview)`、`getPlayerPosition(id)` | 返回本地坐标的 `{ position, lookAt, zoom? }`（两个 Three.js 向量和可选的镜头倍率）或角色 `[x,y,z]`；无结果可返回 `null`。离开小游戏后恢复默认倍率。 |
 
 ## 7. 确认开发后的执行顺序
 
 1. **检查环境**：项目根目录运行 `git status --short`，读已有改动。Node.js 至少 22.12，使用锁定依赖；缺依赖时先确认安装条件。浏览器验收需要 WebGL 2 和可用的 Playwright 浏览器。没有相关权限或素材就说明，不假装做过。
-2. **对照源码**：看 `src/minigames/sdk.ts`、`registry.ts`、`host.ts`，以及 `src/domain/minigame-manifest.mjs`、`minigame-simulation.mjs`、`minigame-gameplay.mjs`、`network-minigame.mjs`。按玩法对照现有插件。若获准改 `ds/`，先读 `ds/AGENTS.md`。无需重做内核。
+2. **对照源码**：看 `src/minigames/sdk.ts`、`registry.ts`、`host.ts`，以及 `src/domain/minigame-manifest.mjs`、`minigame-simulation.mjs`、`minigame-gameplay.mjs`、`network-minigame.mjs`。若获准改 `ds/`，先读 `ds/AGENTS.md`。无需重做内核。
 3. **开发**：先清单、参数、纯模拟和 AI，再场景与反馈。优先复用已有操控、计时和 HUD。新资源随插件管理；若用户指定外部源目录，按约定先制作源文件再同步，不覆盖原素材。
 4. **定向验收**：固定种子复现、人数边界、同帧冲突、并列、最后一帧、标准和快速时长、只发奖一次。无图形用 `createMinigameRuntime(context, rules)` 和 `runtime.advance(1/60, intents)`。插件自己的测试可用 `node --test src/minigames/plugins/<id>/<用例名>.test.mjs`。
 5. **实际接入**：重启 Vite 和独立服务端，刷新客户端。两个终端分别运行 `npm run dev`、`npm run server`。用 `node --test --test-name-pattern="正式插件" tests/minigame-discovery.test.mjs` 核对双端发现，检查 `[minigames]` 诊断。通过清单不等于已能游玩。
-6. **浏览器与联机**：单机纯小游戏局数设为入选序号加一，检查目标局、奖励、下一局和再次退出。桌面及手机横屏模拟检查操作、遮挡、资源释放并留图。支持双人时仅做一次最小双人真实联调，核对加载、输入、权威结果和发奖一次。`tools/smoke-minigame-network.mjs` 默认测星光争夺，不能原样当成新游戏的联调证据。检查旧脚本是否写死轮换，不擅自扩大修改范围。
+6. **浏览器与联机**：单机纯小游戏局数设为入选序号加一，检查目标局、奖励、下一局和再次退出。桌面及手机横屏模拟检查操作、遮挡、资源释放并留图。支持双人时仅做一次最小双人真实联调，核对加载、输入、权威结果和发奖一次。检查旧脚本是否写死轮换，不擅自扩大修改范围。
 7. **停止并汇报**：交付玩法、改动路径、截图、已通过、未验证、风险。区分逻辑测试、浏览器模拟、手机真机与真实联机。非必要不做全量回归，尤其不做联机全量测试；不运行 `npm run check` 或全量 `npm test`，除非用户另行批准。
