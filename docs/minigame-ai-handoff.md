@@ -33,6 +33,7 @@
 | 部分 | 必须回答 |
 | --- | --- |
 | 玩法 | 中文名、唯一 ID 建议、一句目标。玩家每几秒做什么选择？为什么不能靠站着不动获胜？用一次具体对局说明乐趣。 |
+| 单人练习（必做） | 一名真人、无 AI 时如何练习核心操作、得分或生存、结束？若正式玩法依赖对手，设计可独立完成的目标，例如限时命中靶子。 |
 | 场地与操作 | 俯视草图、边界、出生点、人物比例、镜头、移动与碰撞。键盘和手机如何操作？动作有无前摇、持续、冷却、打断？ |
 | 节奏与数值 | 分别给出标准局和 5.8 秒局的时间线。列出参数名、数值、单位、用途；用路程和速度验算首次机会是否来得及。 |
 | 公平与结算 | 2 人不空、8 人不挤的办法。明确同帧冲突、等距、同时淘汰、无输入、最后一帧和超时。举一组分数或淘汰时间，算出名次和唯一行动顺序。 |
@@ -45,14 +46,15 @@
 这是浏览器 3D 派对游戏，已有可用的小游戏内核 V2，不要从零搭框架。客户端是 TypeScript、Three.js、Vite；独立服务端是 Node.js、Colyseus。路径均相对项目根目录（含 `package.json`、`src/`、`tools/`、`ds/`）。
 
 - **单机棋盘**：真人加 AI，全员各完成一次棋盘行动后进入小游戏，结束发奖并按结果决定下轮顺序。**单机纯小游戏**：按设置局数轮换。**独立联机**：真人棋盘比赛，服务端推进规则并发奖，客户端只发意图、显示快照；没有纯小游戏联机入口。
-- **当前目录**：《跳跃尖刺》`spike_jump` 的 order 为 10，包含 Blender 源文件、场地预览和双键示例。空目录时棋盘照常换轮和结算。格式和接入流程见 [制作指南](minigame-plugin-guide.md)。
+- **单人测试入口**：主页 → 小游戏练习。所有启用且有效的 V2 共享插件都会自动列出，不按正式局人数筛选。练习不进棋盘、不发奖、不写正式存档。
+- **当前目录**：《跳跃尖刺》`spike_jump`（order 10）可参考双键操作，《往下就对了》`tower_drop`（order 40）可参考摇杆加跳跃。格式和接入流程见 [制作指南](minigame-plugin-guide.md)。
 - **不能默认具备**：团队结算、多人共用一台设备、双摇杆瞄准、任意屏幕点选、复杂物理、回放或网络预测。能用现有输入近似时先提替代方案，例如按移动方向释放、两次点按替代长按蓄力。
 
 ## 5. 插件如何接入
 
 新建 `src/minigames/plugins/<id>/`。**必需三个入口**：`manifest.json`（唯一共享清单）、`simulation.mjs`（纯规则）、`session.ts`（客户端表现）。可另放 `rules.json`、`bot.mjs`、`arena.ts`、素材及用例，由插件自行导入。单机 AI 不会自动学会新玩法。
 
-以下是示例清单，未安装。新游戏要替换内容，先核对已有 ID 和顺序；排最后可取当前最大 `order` 加 10。
+每款新游戏都要提供 `practice.goal`、`practice.rules` 和同目录 `practice.webp`（建议 1200 × 500 实机截图）。缺省时选单仍会复用通用说明和图标，无需维护白名单。以下是示例清单，未安装；排最后可取当前最大 `order` 加 10。
 
 ```json
 {
@@ -62,11 +64,15 @@
   "icon": "光",
   "goal": "节拍落下时站在亮台上，独占得分更高。",
   "hint": "移动到亮台，留意下一拍的灯光。",
+  "practice": {
+    "goal": "20 秒内尽量多踩中亮台。",
+    "rules": "每拍结束时站在亮台上得 1 分，时间到练习结束。"
+  },
   "minPlayers": 2,
   "maxPlayers": 8,
   "durationSec": 20,
   "enabled": true,
-  "order": 40,
+  "order": 50,
   "scoring": "score",
   "inputLayout": "move",
   "camera": { "height": 14, "depth": 12, "lookY": 0 }
@@ -117,6 +123,7 @@ export function stepMinigame(state, inputs, random) {
 ```
 
 - `options = { id, players: [{ id, ai? }], durationSec, seed, random }`。状态含 `id, durationSec, tick, elapsed, ended, standings, players`。初始帧为 0；保留参赛顺序及数值 ID。玩家包含位置、速度、`alive, eliminatedAt, grounded, jumpSerial` 等。状态只存可序列化数据，不存函数、DOM、Three.js 对象或音效。
+- 单人练习时另有 `options.practice === true`，只传一名真人。`createRunnerState` 会保留标记；自建状态也要保留 `state.practice` 供 `finishMinigame` 结算。不要把正式局 `minPlayers` 改为 1，也不要因只剩一人而在开局就判胜。
 - 固定 60 Hz。每次步进只调用一次 `advanceTimer(state)`，它递增帧号并返回是否超时。用实际传入时长，不写死清单值；单机快速局 5.8 秒为 348 帧，服务端可用 `boardRules.minigame.durationSec` 覆盖。跳帧或超时未结束会被判异常。不要另启循环或用真实时间裁决。
 - 初始化与步进共用宿主注入的随机流。规则不使用 `Math.random()`、系统时间或每帧重播种。保持相同版本、种子、参赛顺序、时长和逐帧输入可复现。
 - `src/domain/minigame-gameplay.mjs` 提供 `frameIntent`、`moveRunner(p,input,profile,tick)`、`constrainPosition`、`resolveLanding`、`eliminateRunner`。只给 `p.ai` 调用自写策略，输出相同操作意图。生存类可直接用 `minigame-simulation.mjs` 的 `survivalStep({ profile, updateArena, botIntent, resolveContact })`，此时不要再自行计时。
@@ -156,6 +163,7 @@ export default definePresentation(ctx => {
 | `ctx.durationSec`、`ctx.elapsed()`、`ctx.networked`、`ctx.random()`、`ctx.sfx(name)` | 查询时长和模式；随机只用于表现。音效名取自 SDK 的 `MinigameSfx`，例如 `keyPickup`、`jump`。 |
 | `ctx.signal`、`ctx.onDispose(fn)`、可选 `dispose()` | 中止异步任务，清理监听、定时器、自建纹理、实例缓冲和附加物。每项只释放一次。 |
 | 可选 `getCameraPose(aspect, preview)`、`getPlayerPosition(id)` | 返回本地坐标的 `{ position, lookAt, zoom? }`（两个 Three.js 向量和可选的镜头倍率）或角色 `[x,y,z]`；无结果可返回 `null`。离开小游戏后恢复默认倍率。 |
+| 可选 `thirdPerson` | 需要个人自由视角时，在表现工厂内从 `../../kit/thirdPerson` 新建并返回 `thirdPerson: new ThirdPersonCamera()`，每帧对本机角色调用该实例的 `follow(x,y,z,basisYaw = 0,heading = basisYaw)`。基准及默认镜头角度单位为弧度，平地默认朝 -Z。宿主自动处理鼠标/触屏拖动、复位及单机和联机的方向转换，不再自行绑定输入或二次旋转。场地遮挡由插件处理，参考 `tower_drop`。 |
 
 ## 7. 确认开发后的执行顺序
 
@@ -163,6 +171,6 @@ export default definePresentation(ctx => {
 2. **对照源码**：看 `src/minigames/sdk.ts`、`registry.ts`、`host.ts`，以及 `src/domain/minigame-manifest.mjs`、`minigame-simulation.mjs`、`minigame-gameplay.mjs`、`network-minigame.mjs`。若获准改 `ds/`，先读 `ds/AGENTS.md`。无需重做内核。
 3. **开发**：先清单、参数、纯模拟和 AI，再场景与反馈。优先复用已有操控、计时和 HUD。新资源随插件管理；若用户指定外部源目录，按约定先制作源文件再同步，不覆盖原素材。
 4. **定向验收**：固定种子复现、人数边界、同帧冲突、并列、最后一帧、标准和快速时长、只发奖一次。无图形用 `createMinigameRuntime(context, rules)` 和 `runtime.advance(1/60, intents)`。插件自己的测试可用 `node --test src/minigames/plugins/<id>/<用例名>.test.mjs`。
-5. **实际接入**：重启 Vite 和独立服务端，刷新客户端。两个终端分别运行 `npm run dev`、`npm run server`。用 `node --test --test-name-pattern="正式插件" tests/minigame-discovery.test.mjs` 核对双端发现，检查 `[minigames]` 诊断。通过清单不等于已能游玩。
+5. **实际接入**：重启 Vite 和独立服务端，刷新客户端。用 `node --test tests/minigame-discovery.test.mjs` 核对双端发现和单人结算。必须从「小游戏练习」选择新游戏，验证封面、开始、核心操作、成绩、再来一次、返回选单及正式存档不变。
 6. **浏览器与联机**：单机纯小游戏局数设为入选序号加一，检查目标局、奖励、下一局和再次退出。桌面及手机横屏模拟检查操作、遮挡、资源释放并留图。支持双人时仅做一次最小双人真实联调，核对加载、输入、权威结果和发奖一次。检查旧脚本是否写死轮换，不擅自扩大修改范围。
 7. **停止并汇报**：交付玩法、改动路径、截图、已通过、未验证、风险。区分逻辑测试、浏览器模拟、手机真机与真实联机。非必要不做全量回归，尤其不做联机全量测试；不运行 `npm run check` 或全量 `npm test`，除非用户另行批准。

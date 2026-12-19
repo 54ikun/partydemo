@@ -19,6 +19,8 @@ export function minigameCatalogPlugin() {
       if (source !== '\0' + id) return;
       if (building) this.addWatchFile(root);
       const { entries, legacyFolders } = await discoverMinigames(root, message => this.warn(message));
+      // The virtual catalog embeds names and rules, so editing a manifest must invalidate it.
+      for (const { manifest } of entries) this.addWatchFile(resolve(root, manifest.id, 'manifest.json'));
       return 'export const legacyFolders = ' + JSON.stringify(legacyFolders)
         + ';export default ' + JSON.stringify(entries.map(entry => entry.manifest));
     },

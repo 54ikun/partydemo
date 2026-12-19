@@ -68,6 +68,7 @@ export class MinigameHost {
   private simulationStandings: SimulationStanding[] | null = null;
   private elapsed = 0;
   private duration = 16;
+  private clock?: MinigameSimulation['clock'];
   private options: MinigameStartOptions = {};
   private inputBudget = 0;
   private onComplete: ((standings: MinigameStanding[]) => void) | null = null;
@@ -86,11 +87,15 @@ export class MinigameHost {
   }
 
   public getTimeLeft(): number {
-    return Math.max(0, Math.ceil((this.duration - this.elapsed) * 10 - 1e-8) / 10);
+    const end = this.clock ? this.clock.end * MINIGAME_STEP : this.duration;
+    return Math.max(0, Math.ceil((end - this.elapsed) * 10 - 1e-8) / 10);
   }
 
-  public get durationSec(): number { return this.duration; }
+  public get durationSec(): number {
+    return this.clock ? (this.clock.end - this.clock.start) * MINIGAME_STEP : this.duration;
+  }
   public get prepared(): boolean { return this.phase === 'intro'; }
+  public get thirdPerson() { return this.session?.thirdPerson; }
 
   public getPlayerScores() {
     return this.players.map(({ id }) => ({ id, score: this.scores.get(id) ?? 0, alive: !this.eliminatedAt.has(id) }));
@@ -118,7 +123,8 @@ export class MinigameHost {
 
   public getCameraPose(aspect: number): { pos: THREE.Vector3; lookAt: THREE.Vector3; zoom?: number; orthographicHeight?: number } {
     try {
-      const custom = this.session?.getCameraPose?.(aspect, this.phase === 'loading' || this.phase === 'intro');
+      const custom = this.thirdPerson?.getPose(aspect)
+        ?? this.session?.getCameraPose?.(aspect, this.phase === 'loading' || this.phase === 'intro');
       if (custom) return { pos: custom.position.clone().add(this.origin), lookAt: custom.lookAt.clone().add(this.origin),
         zoom: custom.zoom, orthographicHeight: custom.orthographicHeight };
     } catch (error) {
@@ -154,14 +160,14 @@ export class MinigameHost {
     const manifest = getMinigameManifest(id);
     const factory = getLoadedMinigame(id);
     if (!manifest || !factory) throw new Error(`小游戏未注册或尚未预载：${id}`);
-    if (options.practice && (!manifest.practice || options.authority || players.length !== 1 || !players[0].isHuman || !getLoadedSimulation(id))) {
+    if (options.practice && (options.authority || players.length !== 1 || !players[0].isHuman || !getLoadedSimulation(id))) {
       throw new Error('小游戏不支持当前练习配置');
     }
     this.phase = 'loading';
     this.scope = new AbortController();
     this.options = options;
     this.manifest = manifest;
-    this.duration = options.durationSec ?? manifest.durationSec;
+    this.duration = manifest.timer === 'elimination' ? manifest.durationSec : options.durationSec ?? manifest.durationSec;
     this.elapsed = 0;
     this.onComplete = options.authority ? null : onComplete;
     this.group.visible = true;
@@ -178,6 +184,7 @@ export class MinigameHost {
           players: this.players, durationSec: this.duration, seed, authority: options.authority, practice: options.practice,
           finish: standings => this.requestFinish(standings),
         }, id, getLoadedSimulation(id));
+        if (manifest.timer === 'elimination') this.clock = this.driver(0, this.intents).clock;
       } else if (!options.practice && 'update' in this.session && typeof this.session.update === 'function') {
         this.legacyClock = createFixedClock(LOCAL_MAX_STEPS);
       } else {
@@ -278,7 +285,7 @@ export class MinigameHost {
           this.inputBudget += step;
           if (this.inputBudget >= 0.1) {
             this.inputBudget %= 0.1;
-            this.options.sendInput?.(this.input.readNetwork());
+            this.options.sendInput?.(this.input.readNetwork(this.thirdPerson?.movementYaw));
           }
         } else if (phase === 'result' && this.phase !== 'result') {
           this.phase = 'result';
@@ -296,6 +303,7 @@ export class MinigameHost {
       if ('present' in this.session && this.driver) {
         const state = this.driver(step, this.sampleInput);
         this.elapsed = state.elapsed;
+        if (this.manifest.timer === 'elimination') this.clock = state.clock;
         this.eliminatedAt.clear();
         for (const p of state.players) {
           if (!p.alive) this.eliminatedAt.set(p.id, p.eliminatedAt);
@@ -335,7 +343,7 @@ export class MinigameHost {
   }
 
   private readonly sampleInput = () => {
-    const local = this.input.read();
+    const local = this.input.read(this.thirdPerson?.movementYaw);
     for (const p of this.players) if (p.control === 'local') this.intents.set(p.id, local);
     return this.intents;
   };
@@ -367,6 +375,7 @@ export class MinigameHost {
     this.finishRequested = false;
     this.simulationStandings = null;
     this.driver = null;
+    this.clock = undefined;
     this.legacyClock = null;
     this.readFrame = frameReader();
     this.manifest = null;

@@ -29,6 +29,8 @@
 }
 .mg-tools button { width: 72px; padding: 0; color: white; justify-content: center; font-size: 34px; }
 .mg-tools span { color: var(--gold); }
+.mg-orbit-tools { top: 204px; left: auto; right: 38px; width: 144px; justify-content: center; }
+.touch-controls .pp-mg-hud:has(.mg-orbit-tools) .mg-solo-label { display: none; }
 .mg-intro, .mg-results, .pp-mg-hud { position: absolute; inset: 0; }
 .mg-intro { background: linear-gradient(0deg, #100c20e8, #100c2000 30%); }
 .mg-intro .mg-tools { left: auto; right: 34px; }
@@ -225,6 +227,16 @@
 }
 .compact .mg-player { grid-template-columns: minmax(0,1fr); grid-template-rows: 64px 34px 43px; justify-items:center; padding: 7px; }
 .compact .mg-face { width: 62px; height: 62px; grid-row: 1; }
+@media (orientation: landscape) {
+  .mg-elimination .mg-scores {
+    inset-inline: max(12%, calc((clamp(108px, 31vmin, 142px) + 34px) / var(--ui-scale)));
+    gap: 9px;
+  }
+  .mg-elimination .compact .mg-player { padding-inline: 3px; }
+}
+@media (orientation: landscape) and (min-height: 440px) {
+  .mg-elimination .mg-scores { inset-inline: max(12%, calc(190px / var(--ui-scale))); }
+}
 .touch-controls .mg-go { min-height: 118px; }
 @media (min-aspect-ratio: 20/9) {
   /* The shared stage stops growing at 20:9; extend just the briefing backdrop. */
@@ -257,6 +269,7 @@
   .mg-ready .mg-status { font-size: 25px; }
   .mg-ready h2 { font-size: 34px; }
   .mg-scores { inset-inline: 20px; gap: 10px; }
+  .mg-elimination .mg-scores { top: 176px; bottom: auto; }
   .mg-scores .mg-player { grid-template-columns: minmax(0,1fr); grid-template-rows: 64px 36px 52px; justify-items: center; padding: 7px; }
   .mg-scores .mg-face { grid-row: 1; width: 64px; height: 64px; }
   .mg-scores .mg-name { font-size: 29px; }

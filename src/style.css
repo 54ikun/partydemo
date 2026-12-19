@@ -1860,6 +1860,8 @@ html, body {
 .touch-controls .pl-home .pp-menu-sub { font-size: 30px; }
 @media (orientation: landscape) {
   .touch-controls .pl-home :is(.pp-menu-footer,.pp-badge) { display: none; }
+  .touch-controls .pp-practice-games img { aspect-ratio: 3.5; object-position: 50% 54%; }
+  .touch-controls .pp-practice-info { padding-block: 16px; }
 }
 @media (orientation: portrait) {
   .pp-title-overlay.pl-home { padding-inline: 52px; justify-content: center; }
@@ -2140,11 +2142,8 @@ html, body {
   box-shadow: inset 0 -5px #102a32, 0 3px 8px #07182166;
 }
 .pp-minigame-touch:not(.split) > [data-control="primary"]:not([hidden]) + [data-control="secondary"] {
-  bottom: calc(max(28px, env(safe-area-inset-bottom)) + 48px);
+  bottom: calc(max(28px, env(safe-area-inset-bottom)) + 60px);
   right: calc(max(24px, env(safe-area-inset-right)) + 76px);
-  width: 64px;
-  height: 64px;
-  font-size: 15px;
 }
 .pp-minigame-touch > button[data-held] {
   background: #f6bb61;

@@ -1,0 +1,22 @@
+{
+  "id": "tower_drop",
+  "version": 3,
+  "name": "往下就对了",
+  "icon": "⇊",
+  "goal": "迎着红区起跳，落入它后面的缺口。越深得分越高，踩红回顶但保留积分。同分先到底者胜，未到底比奖杯、钥匙和席位。",
+  "hint": "跳过红区，从旋转圆盘的缺口往下落。",
+  "actionHints": { "primary": "越过红区，落入缺口" },
+  "practice": {
+    "goal": "在 30 秒内穿过圆盘缺口，抵达第 12 层。",
+    "rules": "首次到达第几层就得几分，满分 78 分。踩红回到塔顶，已得分数保留。到底或时间到，练习结束。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 30,
+  "enabled": true,
+  "order": 40,
+  "scoring": "score",
+  "tieBreak": "finish_then_board",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃" }
+}

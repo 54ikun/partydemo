@@ -6,7 +6,9 @@
 
 从主页进入「小游戏练习」，选择游戏后在准备页开始。练习只使用本地角色，不加 AI、不加载棋盘，不发奖、改行动顺序或写入存档。局中可以重新练习、返回选单或主页；成绩页可按空格再来一次。
 
-支持单人的 V2 插件在 `manifest.json` 里加上 `"practice": { "goal": "单人目标", "rules": "单人规则" }`，正式局的 `minPlayers` 保持不变。启用的插件按 `order`、ID 排序。可选的 `practice.webp` 放在插件目录，建议用 1200 × 500 的实机截图；没有图片时展示 `icon`。
+**每款新小游戏必须支持单人练习。** 启用且有效的 V2 共享插件自动按 `order`、ID 排列，不需要另加白名单，也不要为练习修改正式局的 `minPlayers`。在 `manifest.json` 填写 `practice.goal` 与 `practice.rules`，并在插件目录提供 `practice.webp`（建议 1200 × 500 实机截图）。没有专属文案时复用 `goal` 和 `rules` 或 `hint`，缺图时展示 `icon`。
+
+运行 `node --test tests/minigame-discovery.test.mjs` 检查选单和每款插件的单人模拟。再从「小游戏练习」验证封面、开局、核心操作、成绩、重试和返回选单。依赖对手的玩法需提供可独自完成的练习目标，不能因只剩一人而开局即结束。
 
 练习时 `createMinigame` 收到 `practice: true` 和一名真人。`createRunnerState` 会保留该标记；自建状态也应传给 `finishMinigame`。确保一人时站位、镜头和结束判定有效。例如《跳跃尖刺》练习出局后播放一秒落浆动画即可结算，正式局始终等到倒计时归零。
 
@@ -62,6 +64,10 @@ node tools/smoke-minigames.mjs
   "icon": "📦",
   "goal": "把箱子推入计分区，得分最高者获胜。",
   "hint": "靠近箱子后使用推箱。",
+  "practice": {
+    "goal": "40 秒内将尽可能多的箱子推入计分区。",
+    "rules": "每推入一个箱子得 1 分，时间到练习结束。"
+  },
   "version": 1,
   "minPlayers": 2,
   "maxPlayers": 8,
@@ -92,6 +98,30 @@ node tools/smoke-minigames.mjs
 在 [SDK](../src/minigames/sdk.ts) 的 `definePresentation(ctx => ...)` 中生成地面和角色。将场地挂到 `ctx.root`，角色用 `ctx.spawnCharacter(id)`。在 `present(dt, time, frame)` 中按 `frame.state` 更新角色、箱子和动画；需要显示本机玩家位置时提供 `getPlayerPosition`。也可以参照 [runnerPresentation](../src/minigames/kit/runnerPresentation.ts) 复用角色动作。
 
 规则事件可以在模拟状态中保留有编号的短期记录，客户端按编号播放一次音效或特效。用 `ctx.sfx()` 播放音效、`ctx.random()` 做视觉变化。用 `ctx.signal` 和 `ctx.onDispose` 管理监听、异步工作和自建资源。共享角色、场地根节点内的几何体和材质由宿主释放，不要释放共享贴图。
+
+### 个人第三人称镜头
+
+需要自由观察的 3D 小游戏，在 `definePresentation` 内每局创建一个 [ThirdPersonCamera](../src/minigames/kit/thirdPerson.ts)，并作为 `thirdPerson` 返回。仅跟随 `control === 'local'` 的角色，不能固定选首位。固定侧视、俯视游戏仍使用原有 `getCameraPose`，不要同时设置两者。
+
+```ts
+import { ThirdPersonCamera } from '../../kit/thirdPerson';
+
+// 在 definePresentation(ctx => ...) 内
+const local = ctx.players.find(p => p.control === 'local')!;
+const thirdPerson = new ThirdPersonCamera({ distance: 5.65, height: 1.1, pitch: .46 });
+return {
+  thirdPerson,
+  present(dt, time, { state }) {
+    const me = state.players.find(p => p.id === local.id)!;
+    thirdPerson.follow(me.x, me.y, me.z);
+    // 同步场景、角色和反馈。
+  },
+};
+```
+
+- `follow(x, y, z, basisYaw = 0, heading = basisYaw)` 接收场景本地坐标和弧度。角度零表示镜头在目标的 +Z 侧，正前方朝 -Z。普通 XZ 平地保留默认基准；需要自动跟随时可传第五个参数作为默认镜头朝向。不要用经镜头转换的移动方向反过来逐帧驱动镜头。
+- 宿主接管画布拖动、俯仰、复位和键盘/摇杆方向转换。水平拖动后保持世界朝向，复位恢复默认跟随。单机和联机都只向规则发送转换后的移动量，不传镜头角度，不在模拟中再次旋转；AI 直接输出规则坐标系下的意图。
+- 环形场地参考[往下就对了](../src/minigames/plugins/tower_drop/session.ts)：移动轴为径向与切向，`basisYaw = me.angle - Math.PI / 2`。遮挡由场地处理。检查镜头绕一圈、反向移动、拖动与跳跃同时操作、重开复位以及退出后不干扰其他视角。
 
 ## 在哪里试玩
 

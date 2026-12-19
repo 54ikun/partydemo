@@ -1,4 +1,4 @@
-import { ArrowRight, Check, ChevronsRight, Clock3, Gamepad2, Hourglass, House, KeyRound, LayoutGrid, LogOut, RotateCcw, Settings, Trophy, Users, X, createElement, type IconNode } from 'lucide';
+import { ArrowRight, Check, ChevronsRight, Clock3, Focus, Gamepad2, Hourglass, House, KeyRound, LayoutGrid, LogOut, RotateCcw, Settings, Trophy, Users, X, createElement, type IconNode } from 'lucide';
 import type { UiStageHandle } from '../display/ui-stage';
 import { getMinigameManifest } from '../minigames/registry';
 import type { MinigameManifest } from '../minigames/sdk';
@@ -34,7 +34,7 @@ export class MinigameOverlay {
   private readonly root = document.createElement('div');
   private readonly pad: MinigameTouch;
   private key = '';
-  private clock!: HTMLElement;
+  private clock: HTMLElement | null = null;
   private alive: HTMLElement | null = null;
   private readonly cells = new Map<number, { row: HTMLElement; score: HTMLElement; pop: HTMLElement }>();
 
@@ -44,10 +44,18 @@ export class MinigameOverlay {
     this.root.className = 'mg-overlay';
     this.root.hidden = true;
     ui.layer('panel').append(this.root);
+    this.root.addEventListener('pointerdown', event => {
+      // A finger resetting the view must not take focus and release the other controls.
+      if (event.target instanceof Element && event.target.closest('#btn-minigame-recenter')) event.preventDefault();
+    });
     this.root.addEventListener('click', event => {
       const btn = event.target instanceof Element && event.target.closest('button');
       if (!btn || btn.disabled) return;
       btn.blur();
+      if (btn.id === 'btn-minigame-recenter') {
+        controller.minigame.thirdPerson?.recenter();
+        return;
+      }
       this.release();
       if (btn.id === 'btn-minigame-start') controller.beginMinigamePlay();
       if (btn.id === 'btn-minigame-continue') controller.continueAfterMinigame();
@@ -86,17 +94,20 @@ export class MinigameOverlay {
       const restart = practice ? `<button id="btn-practice-restart" title="重新练习" aria-label="重新练习">${icon(RotateCcw)}</button>` : '';
       if (s.phase === 'minigame_intro') this.intro(s,m,players,select + home);
       else if (s.phase === 'minigame_result' && practice) this.practiceResult(s, m, players[0], home);
-      else if (s.phase === 'minigame_result') this.results(s,players);
+      else if (s.phase === 'minigame_result') this.results(s,m,players);
       else {
-        this.root.innerHTML = `<div class="pp-mg-hud">
+        const recenter = this.controller.minigame.thirdPerson
+          ? `<div class="mg-tools mg-orbit-tools"><button id="btn-minigame-recenter" title="恢复跟随视角" aria-label="恢复跟随视角">${icon(Focus)}</button></div>` : '';
+        this.root.innerHTML = `<div class="pp-mg-hud${m.timer === 'elimination' ? ' mg-elimination' : ''}">
           <div class="mg-tools">${home}${select}${restart}${settings}<strong>${esc(m.name)}</strong>
             ${practice ? `<span class="mg-solo-label">${icon(Gamepad2)}单人练习</span>` : `<span>${icon(Users)}<b></b></span>`}</div>
-          <div class="mg-clock" role="timer" aria-label="剩余秒数"><b></b></div>
+          ${m.timer === 'elimination' ? '' : '<div class="mg-clock" role="timer" aria-label="剩余秒数"><b></b></div>'}
+          ${recenter}
           <div class="mg-scores ${players.length > 5 ? 'compact' : ''}" aria-label="玩家得分">
             ${players.map(p => `<div class="mg-player ${p.isHuman ? 'self' : ''}" data-player="${p.id}" style="--player:${p.colorHex}">
               ${face(p)}${name(p)}<strong>0</strong><i>${icon(X)}</i><em>+1</em></div>`).join('')}
           </div></div>`;
-        this.clock = this.root.querySelector('.mg-clock')!;
+        this.clock = this.root.querySelector('.mg-clock');
         this.alive = this.root.querySelector('.mg-tools b');
         for (const row of this.root.querySelectorAll<HTMLElement>('[data-player]')) {
           this.cells.set(Number(row.dataset.player), { row, score: row.querySelector('strong')!, pop: row.querySelector('em')! });
@@ -111,11 +122,13 @@ export class MinigameOverlay {
       }
     }
     if (s.phase !== 'minigame_play') return;
-    const seconds = String(Math.ceil(s.minigameTimeLeft));
-    const label = this.clock.firstElementChild!;
-    if (label.textContent !== seconds) label.textContent = seconds;
-    this.clock.classList.toggle('urgent',s.minigameTimeLeft <= 10);
-    this.clock.style.setProperty('--left',`${s.minigameTimeLeft / s.minigameDuration * 360}deg`);
+    if (this.clock) {
+      const seconds = String(Math.ceil(s.minigameTimeLeft));
+      const label = this.clock.firstElementChild!;
+      if (label.textContent !== seconds) label.textContent = seconds;
+      this.clock.classList.toggle('urgent',s.minigameTimeLeft <= 10);
+      this.clock.style.setProperty('--left',`${s.minigameTimeLeft / s.minigameDuration * 360}deg`);
+    }
     const count = `${s.minigameAliveCount}/${s.players.length}`;
     if (this.alive && this.alive.textContent !== count) this.alive.textContent = count;
     for (const p of s.minigameScores) {
@@ -134,17 +147,18 @@ export class MinigameOverlay {
   }
 
   private intro(s: Snapshot, m: MinigameManifest, players: PlayerState[], home: string) {
-    const practice = s.matchMode === 'practice' ? m.practice : undefined;
+    const practice = s.matchMode === 'practice';
+    const brief = practice && m.practice ? m.practice : m;
     const ready = s.minigameReadyIds;
     const waiting = !practice && ready.includes(s.humanPlayerId);
     const label = !s.minigamePrepared ? '载入场地中' : practice ? '开始练习' : ready.length === players.length ? '即将开始' : waiting ? '等待其他玩家' : '准备就绪';
     const round = practice ? '单人练习' : s.matchMode === 'mini' ? `第 ${s.round} / ${s.maxRounds} 局` : '回合小游戏';
     this.root.innerHTML = `<div class="mg-intro">
       <section class="mg-brief">
-        <div class="mg-round">${icon(Gamepad2)} ${round}<span>${icon(Clock3)} ${s.minigameDuration} 秒</span></div>
-        <h1>${esc(m.name)}</h1><p class="mg-goal">${esc(practice?.goal ?? m.goal)}</p>
+        <div class="mg-round">${icon(Gamepad2)} ${round}<span>${icon(Clock3)} ${m.timer === 'elimination' ? '生存战' : s.minigameDuration + ' 秒'}</span></div>
+        <h1>${esc(m.name)}</h1><p class="mg-goal">${esc(brief.goal)}</p>
         <div class="mg-actions">${controls(m)}</div>
-        <div class="mg-rules"><h2>玩法规则</h2><p>${esc(practice?.rules ?? m.rules ?? m.hint)}</p></div>
+        <div class="mg-rules"><h2>玩法规则</h2><p>${esc(brief.rules ?? m.hint)}</p></div>
         <button type="button" id="btn-minigame-start" class="mg-go" ${!s.minigamePrepared || waiting ? 'disabled' : ''}>${label} ${icon(ChevronsRight)}</button>
       </section>
       <div class="mg-tools">${home}</div>
@@ -165,7 +179,7 @@ export class MinigameOverlay {
         <p>${esc(m.name)} · ${result.eliminated ? '已出局' : '挑战完成'}</p>
         <div class="mg-practice-stats">${face(player)}${name(player)}
           ${result.score === undefined ? '' : `<strong>${result.score} 分</strong>`}
-          <span>${icon(Clock3)} ${result.survivedSec} 秒</span>
+          ${m.timer === 'elimination' ? '' : `<span>${icon(Clock3)} ${result.survivedSec} 秒</span>`}
         </div>
         <div class="mg-practice-actions">
           <button id="btn-practice-select">${icon(LayoutGrid)} 选择小游戏</button>
@@ -174,15 +188,17 @@ export class MinigameOverlay {
       </section></div>`;
   }
 
-  private results(s: Snapshot, players: PlayerState[]) {
+  private results(s: Snapshot, m: MinigameManifest, players: PlayerState[]) {
     const mini = s.matchMode === 'mini';
     const end = mini ? s.minigamesCompleted >= s.minigameLimit : s.round >= s.maxRounds;
     const next = end ? '进入颁奖' : mini ? '下一局' : '返回棋盘';
     const rows = s.minigameStandings.map(r => {
       const p = players.find(p => p.id === r.playerId)!;
       const item = r.itemAwarded;
+      const result = m.timer === 'elimination' ? (r.eliminated ? '出局' : '胜出')
+        : r.score === undefined ? `${r.survivedSec} 秒` : `${r.score} 分`;
       return `<div class="pp-result-row ${r.rank === 1 ? 'winner' : ''}">
-        <b>#${r.rank}</b>${face(p)}${name(p)}<strong>${r.score === undefined ? `${r.survivedSec} 秒` : `${r.score} 分`}</strong>
+        <b>#${r.rank}</b>${face(p)}${name(p)}<strong>${result}</strong>
         <span class="mg-keys">${icon(KeyRound)} +${r.keysAwarded}</span>
         <span class="pp-result-item">${item ? `<img class="pp-item-art" src="${import.meta.env.BASE_URL}assets/items/${item}.png" alt="">${esc(ITEMS_CATALOG[item].name)}` : '无道具'}</span></div>`;
     }).join('');

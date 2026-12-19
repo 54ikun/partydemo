@@ -593,7 +593,7 @@ export class UiController {
             <span class="pp-practice-info">
               ${cover ? '' : `<span class="pp-nav-icon" aria-hidden="true">${escapeHtml(game.icon)}</span>`}
               <span class="pp-nav-copy"><b>${escapeHtml(game.name)}</b><small>${escapeHtml(game.hint)}</small></span>
-              <span class="pp-practice-time">${menuIcon(Clock3)}${game.durationSec} 秒</span>${menuIcon(CirclePlay)}
+              <span class="pp-practice-time">${menuIcon(Clock3)}${game.timer === 'elimination' ? '生存战' : game.durationSec + ' 秒'}</span>${menuIcon(CirclePlay)}
             </span>
           </button>`;
         }).join('') || '<p class="pp-empty-box">暂无可练习的小游戏</p>'}
@@ -996,7 +996,7 @@ export class UiController {
       const animTagMap: Record<string, string> = {
         Idle: '待机',
         Run: '奔跑', Jumping: '跳跃', FallDown: '倒地', Aiming: '瞄准',
-        MutantPunch: '出拳', Victory: '胜利', Defeated: '落败',
+        MutantPunch: '出拳', Victory: '胜利', Defeated: '落败', DizzyIdle: '眩晕',
       };
       const clipsHtml =
         r.animationNames.length > 0

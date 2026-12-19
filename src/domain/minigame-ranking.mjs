@@ -51,14 +51,14 @@ export function rankMinigame(entries, scoring, elapsed, participants = entries.m
 }
 
 /** 先核对整份结果，避免在发奖中途才发现坏数据。并列仍保留排名器给出的稳定先后。 */
-export function minigameResult(standings, participants, scoring) {
+export function minigameResult(standings, participants, scoring, breakTie) {
   if (scoring !== 'survival' && scoring !== 'score') throw new Error('小游戏计分方式无效');
   assertParticipants(participants, standings.map(s => s.playerId));
   // Survivors with the same rank act in seat order. For eliminations retain the
   // ranker's exact-time order, since survivedSec is rounded for display.
   const sorted = [...standings].sort((a, b) => a.rank - b.rank || Number(a.eliminated) - Number(b.eliminated)
     || (a.eliminated ? b.survivedSec - a.survivedSec : participants.indexOf(a.playerId) - participants.indexOf(b.playerId)));
-  const stats = sorted.map((s, index) => {
+  sorted.forEach((s, index) => {
     const prev = sorted[index - 1];
     const tied = scoring === 'score' ? prev && s.score === prev.score : !s.eliminated;
     const rank = prev && tied ? prev.rank : index + 1;
@@ -69,7 +69,13 @@ export function minigameResult(standings, participants, scoring) {
       || (s.jumps !== undefined && (!Number.isSafeInteger(s.jumps) || s.jumps < 0))) {
       throw new Error(`小游戏结果无效：${s.playerId}`);
     }
-    return { playerId: s.playerId, jumps: s.jumps ?? 0, won: s.rank === 1, lost: s.rank === participants.length };
   });
-  return { standings: sorted, stats, order: sorted.map(s => s.playerId) };
+  // Resolve only validated score ties, before generating stats, rewards and action order.
+  const ranked = scoring === 'score' && breakTie
+    ? sorted.sort((a, b) => a.rank - b.rank || breakTie(a, b)).map((s, i) => ({ ...s, rank: i + 1 }))
+    : sorted;
+  const stats = ranked.map(s => ({
+    playerId: s.playerId, jumps: s.jumps ?? 0, won: s.rank === 1, lost: s.rank === participants.length,
+  }));
+  return { standings: ranked, stats, order: ranked.map(s => s.playerId) };
 }

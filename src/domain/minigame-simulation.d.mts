@@ -19,6 +19,7 @@ export type SimulationStanding = import('./minigame-ranking.mjs').MinigameRank;
 export function finishMinigame(state: MinigameSimulation, scoring: 'survival' | 'score'): boolean;
 export interface MinigameSimulation {
   practice?: boolean;
+  clock?: { start: number; end: number };
   id: string; durationSec: number; tick: number; elapsed: number; ended: boolean;
   standings: SimulationStanding[]; players: SimulationPlayer[];
 }

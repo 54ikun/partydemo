@@ -11,6 +11,8 @@ export function manifestProblem(m) {
   if (typeof m.enabled !== 'boolean') return 'enabled 必须为布尔值';
   if (!Number.isSafeInteger(m.order)) return 'order 必须为整数';
   if (!['survival', 'score'].includes(m.scoring)) return 'scoring 无效';
+  if (m.timer !== undefined && (m.timer !== 'elimination' || m.scoring !== 'survival')) return 'timer 无效';
+  if (m.tieBreak !== undefined && (m.scoring !== 'score' || m.tieBreak !== 'finish_then_board')) return 'tieBreak 无效';
   if (!['move', 'move_actions', 'action'].includes(m.inputLayout)) return 'inputLayout 无效';
   const actions = m.actions ?? {};
   if (m.rules !== undefined && !nonempty(m.rules)) return 'rules 必须是非空文本';

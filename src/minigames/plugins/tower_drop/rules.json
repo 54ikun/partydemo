@@ -1,0 +1,19 @@
+{
+  "levels": 12,
+  "shortLevels": 4,
+  "levelHeight": 7.2,
+  "core": 2.2,
+  "outer": 6.8,
+  "innerLimit": 2.7,
+  "outerLimit": 6.38,
+  "startRadius": 2.86,
+  "laneRadius": 4.65,
+  "speed": 8.4,
+  "spin": 0.82,
+  "spinPerLevel": 0.017,
+  "launchSpeed": 4,
+  "jumpSpeed": 10.5,
+  "gravity": 30,
+  "gapWidth": 1.26,
+  "redWidth": 1.15
+}

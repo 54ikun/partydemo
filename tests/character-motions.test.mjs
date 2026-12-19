@@ -26,10 +26,11 @@ test('八套配色完整覆盖蒙皮材质', () => {
   assert.equal(new Set(COLORS).size, 8);
   for (const palette of Object.values(skins)) assert.deepEqual(new Set(Object.keys(palette)), materials);
 });
-test('八个动作绑定真实克隆骨架，跑跳不累积平移，掷骰触发早于退出', () => {
+test('角色动作绑定真实克隆骨架，跑跳不累积平移，掷骰触发早于退出', () => {
   const actor = clone(source);
   const { actions, preview, diceImpact } = lib.bindMotions(actor, clips);
-  assert.equal(preview.length, 8);
+  assert.equal(preview.length, lib.MOTIONS.length);
+  assert.equal(actions.dizzy.name, 'DizzyIdle');
   assert.ok(diceImpact > 0 && diceImpact < actions.diceJump.duration * lib.DICE_JUMP_BLEND.idleExitPhase);
   const mixer = new THREE.AnimationMixer(actor);
   for (const clip of new Set(Object.values(actions))) {

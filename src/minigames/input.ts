@@ -115,7 +115,7 @@ export class LocalMinigameInput {
     this.syncButtons(cancelled && (control === 'primary' || control === 'secondary') ? control : undefined);
   }
 
-  public read(): MinigameIntent {
+  public read(movementYaw = 0): MinigameIntent {
     let x = 0, z = 0;
     for (const code of this.keysDown) {
       const move = MOVE_KEYS[code];
@@ -127,6 +127,11 @@ export class LocalMinigameInput {
     }
     x = Math.sign(x) + this.stickX;
     z = Math.sign(z) + this.stickZ;
+    // Rotate only movement, before either the local or the four-field network sample.
+    if (movementYaw) {
+      const c = Math.cos(movementYaw), s = Math.sin(movementYaw);
+      [x, z] = [c * x + s * z, c * z - s * x];
+    }
     const len = Math.max(1, Math.hypot(x, z));
     const { primary, secondary } = this.buttons;
     const intent = {
@@ -144,8 +149,8 @@ export class LocalMinigameInput {
   }
 
   /** 旧协议只传四个字段；主动作每次按下只发一个脉冲。 */
-  public readNetwork(): WireIntent {
-    const frame = this.read();
+  public readNetwork(movementYaw = 0): WireIntent {
+    const frame = this.read(movementYaw);
     return { moveX: frame.moveX, moveZ: frame.moveZ, primary: frame.primaryPressed, secondary: frame.secondary || frame.secondaryPressed };
   }
 

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { build, createServer } from 'vite';
 import { discoverMinigames } from '../src/domain/minigame-discovery.mjs';
 import { supportsPlayers } from '../src/domain/minigame-manifest.mjs';
+import { createMinigameRuntime, MINIGAME_STEP } from '../src/domain/minigame-simulation.mjs';
 import { createMinigameCoordinator } from '../src/domain/network-minigame.mjs';
 import { minigameCatalogPlugin } from '../tools/minigame-catalog.mjs';
 import { fixtureManifest } from './fixtures/minigame.mjs';
@@ -20,7 +21,7 @@ test('正式插件：双端人数、轮换、时长、输入布局和带种子�
   const client = await vite.ssrLoadModule('/src/minigames/registry.ts');
   const { entries } = await discoverMinigames();
   const manifests = entries.map(e => e.manifest);
-  assert.deepEqual(client.listPracticeGames(), manifests.filter(m => m.practice));
+  assert.deepEqual(client.listPracticeGames(), manifests);
   for (const id of ['cannon_circle', 'breaking_blocks', 'crystal_collect']) {
     assert.equal(manifests.some(m => m.id === id), false);
     assert.equal(client.getMinigameManifest(id), null);
@@ -43,6 +44,25 @@ test('正式插件：双端人数、轮换、时长、输入布局和带种子�
     const local = rules.createMinigame({ id, seed: coordinator.state.seed, durationSec, players: [{ id: 0 }, { id: 1 }] });
     assert.deepEqual(local, coordinator.state.simulation);
     coordinator.reset();
+  }
+});
+
+test('单人练习：每个启用的共享插件都能由一名真人独立开局并结算', async t => {
+  const { entries } = await discoverMinigames();
+  for (const { manifest: { id, durationSec }, simulation } of entries) {
+    await t.test(id, () => {
+      const runtime = createMinigameRuntime({
+        id, durationSec, players: [{ id: 0 }], practice: true, seed: 17,
+      }, simulation);
+      const idle = new Map();
+      const { state } = runtime;
+      for (let i = 0; i < Math.ceil(durationSec / MINIGAME_STEP) && !state.ended; i++) {
+        runtime.advance(MINIGAME_STEP, idle);
+      }
+      assert.ok(state.ended && state.tick > 1, '练习不能开局即结束或超时不结算');
+      assert.deepEqual(state.standings.map(row => row.playerId), [0]);
+      assert.equal(runtime.advance(MINIGAME_STEP, idle), 0);
+    });
   }
 });
 
@@ -104,7 +124,8 @@ test('隔离目录：客户端构建与 Node 同源、同序，故障插件隔�
     },
   });
   const client = await import(pathToFileURL(join(root,'dist/registry.mjs')).href);
-  assert.deepEqual(client.listPracticeGames().map(m => m.id), ['new_game', 'only_four']);
+  // all_players 没有专属练习文案，only_four 正式局限定四人，两者都应可选。
+  assert.deepEqual(client.listPracticeGames().map(m => m.id), ['new_game', 'all_players', 'only_four']);
   assert.deepEqual(client.listMinigames(1), []);
   assert.equal(client.practiceCover('new_game'), undefined);
   for (const count of [2,4,8]) {

@@ -2102,7 +2102,7 @@ export class BoardController {
         if (!pool.length) throw new Error('没有支持当前人数的小游戏插件');
         chosen = pool[this.nextMinigameIdx++ % pool.length];
       }
-      const settle = practice ? null : createMinigameSettlement(players.map(p => p.id), chosen.scoring, Math.random);
+      const settle = practice ? null : createMinigameSettlement(players.map(p => p.id), chosen.scoring, Math.random, chosen.tieBreak);
       this.minigame.start(chosen.id, players, standings => {
         if (!current() || this.phase !== 'minigame_play') return;
         if (practice) {
@@ -2498,6 +2498,8 @@ export class BoardController {
       this.camTargetLook.set(-6.1, 1.25, 7.6);
     } else if (this.phase === 'minigame_intro' || this.phase === 'minigame_play' || this.phase === 'minigame_result') {
       const pose = this.minigame.getCameraPose(this.camera.aspect);
+      // An orbit must use the same heading as input, not lerp across the player.
+      if (this.minigame.thirdPerson) snap = true;
       this.camTargetPos.copy(pose.pos);
       this.camTargetLook.copy(pose.lookAt);
       zoom = pose.zoom ?? 1;

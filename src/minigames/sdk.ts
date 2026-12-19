@@ -8,6 +8,7 @@ export type { SimulationContext, SimulationRules } from '../domain/minigame-simu
 import type { CharacterRig } from '../game/lobbyCharacter';
 import type { RealisticTextureBank } from '../game/pbrTextures';
 import type { SoundClip } from '../game/sound';
+import type { ThirdPersonCamera } from './kit/thirdPerson';
 
 export type { CharacterRig } from '../game/lobbyCharacter';
 export type { CharacterMotion } from '../game/characterMotions';
@@ -51,10 +52,13 @@ export interface MinigameManifest {
   /** 开场说明中的操作提示、计分规则。 */
   readonly hint: string;
   readonly rules?: string;
-  /** 支持单人练习的 V2 插件填写；不改变正式对局的参赛人数。 */
+  /** 单人练习专用文案。省略时复用通用说明，不影响练习入口或正式局人数。 */
   readonly practice?: { readonly goal: string; readonly rules: string };
   readonly actionHints?: Readonly<Partial<Record<MinigameAction, string>>>;
   readonly scoring: MinigameScoring;
+  readonly tieBreak?: 'finish_then_board';
+  /** 淘汰赛按场内事件倒计时，durationSec 仅作为逻辑异常保护上界。 */
+  readonly timer?: 'elimination';
   readonly durationSec: number;
   readonly version: number;
   readonly minPlayers: number;
@@ -125,6 +129,8 @@ export interface MinigameContext extends MinigamePresentationContext {
 }
 
 interface SessionHooks {
+  /** 每局独立的本机第三人称镜头；启用后由宿主处理拖动和输入方向换算。 */
+  readonly thirdPerson?: ThirdPersonCamera;
   /** 与角色一起等候，场景未就绪前不能开始计时。 */
   readonly ready?: Promise<void>;
   getPlayerPosition?(playerId: number): readonly [number, number, number] | null;

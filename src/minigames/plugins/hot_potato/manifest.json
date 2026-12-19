@@ -1,0 +1,23 @@
+{
+  "id": "hot_potato",
+  "version": 1,
+  "name": "烫手的山芋",
+  "icon": "爆",
+  "goal": "引信烧完前把炸弹打给别人，活到最后！",
+  "hint": "追上对手，挥拳传出炸弹。",
+  "rules": "炸弹会突然爆炸，转手不会延长引信。空手也能打晕对手 1 秒。爆炸只淘汰持有者，下一颗随机落到幸存者头顶。",
+  "practice": {
+    "goal": "炸弹爆炸时，让训练靶替你拿着它。",
+    "rules": "靠近木靶挥拳传出炸弹。木靶会在片刻后把炸弹弹回来，转手不会延长引信。接到炸弹就尽快传出去！"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 142,
+  "timer": "elimination",
+  "enabled": true,
+  "order": 50,
+  "scoring": "survival",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃", "secondary": "挥拳" },
+  "actionHints": { "primary": "跳上高台躲避", "secondary": "击晕并传递炸弹" }
+}

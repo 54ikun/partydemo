@@ -11,18 +11,26 @@ export const MINIGAME_ITEM_MIN_RANK = Object.freeze({
 const pools = [1, 2, 3].map(rank => NORMAL_ITEMS.filter(item => MINIGAME_ITEM_MIN_RANK[item] <= rank));
 
 /** Host-only, one closure per round. The plugin never sees the recipients. */
-export function createMinigameSettlement(participants, scoring, random) {
+export function createMinigameSettlement(participants, scoring, random, tieBreak) {
   const ids = [...participants];
   assertParticipants(ids);
   let settled = false;
   return (standings, getPlayer) => {
     if (settled) return null;
-    const result = minigameResult(standings, ids, scoring);
     const players = new Map(ids.map(id => [id, getPlayer(id)]));
     if (new Set(players.values()).size !== ids.length) throw new Error('小游戏奖励对象重复');
     for (const player of players.values()) {
       if (!Number.isFinite(player?.keys) || !Array.isArray(player.items)) throw new Error('小游戏奖励对象无效');
     }
+    const byFinish = (a, b) => {
+      const seats = ids.indexOf(a.playerId) - ids.indexOf(b.playerId);
+      if (a.finishTick != null || b.finishTick != null) {
+        return (a.finishTick ?? Infinity) - (b.finishTick ?? Infinity) || seats;
+      }
+      const left = players.get(a.playerId), right = players.get(b.playerId);
+      return (right.goblets ?? 0) - (left.goblets ?? 0) || right.keys - left.keys || seats;
+    };
+    const result = minigameResult(standings, ids, scoring, tieBreak === 'finish_then_board' ? byFinish : undefined);
     const lastRank = result.standings.at(-1).rank;
     const items = new Map();
     const rewards = result.standings.map(s => {

@@ -62,9 +62,9 @@ export function listMinigames(playerCount?: number, scope: 'local' | 'shared' = 
     .sort(compareManifests);
 }
 
-/** 单人练习是插件单独声明的本地玩法，不参与正式人数筛选。 */
+/** 所有启用的共享插件都可单人练习，不受正式局人数限制。 */
 export function listPracticeGames(): MinigameManifest[] {
-  return listMinigames(undefined, 'shared').filter(m => m.practice);
+  return listMinigames(undefined, 'shared');
 }
 
 export function practiceCover(id: string): string | undefined {

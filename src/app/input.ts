@@ -1,5 +1,6 @@
 import type { BoardController } from '../game/boardController';
 import type { UiController } from '../game/uiController';
+import type { ThirdPersonCamera } from '../minigames/kit/thirdPerson';
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -13,13 +14,16 @@ const panKeys = {
 type PanKey = keyof typeof panKeys;
 
 export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardController, ui: UiController, blocked: () => boolean) {
-  const pointers = new Map<number, { x: number; y: number; touch: boolean }>();
+  const pointers = new Map<number, { x: number; y: number; touch: boolean; orbit?: ThirdPersonCamera }>();
   const heldKeys = new Set<PanKey>();
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || blocked() || controller.getSnapshot().phase !== 'board_turn') return;
+    if (event.button !== 0 || blocked()) return;
+    const phase = controller.getSnapshot().phase;
+    const orbit = phase === 'minigame_play' ? controller.minigame.thirdPerson : undefined;
+    if (!orbit && phase !== 'board_turn') return;
     const touch = event.pointerType === 'touch';
-    if (pointers.size && (!touch || !controller.isOverviewCameraActive() || pointers.size >= 2)) return;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, touch });
+    if (pointers.size && (orbit || !touch || !controller.isOverviewCameraActive() || pointers.size >= 2)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, touch, orbit });
     canvas.setPointerCapture(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent) => {
@@ -27,6 +31,13 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
     if (!pointer || blocked()) return;
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
+    if (pointer.orbit) {
+      const edge = Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight));
+      pointer.orbit.drag(dx / edge, dy / edge);
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+      return;
+    }
     const partner = [...pointers.values()].find((entry) => entry !== pointer && entry.touch && pointer.touch);
     const previousDistance = partner ? Math.hypot(pointer.x - partner.x, pointer.y - partner.y) : 0;
     pointer.x = event.clientX;
@@ -112,8 +123,14 @@ export function bindGameInput(canvas: HTMLCanvasElement, controller: BoardContro
   return {
     reset: onBlur,
     update(dt: number) {
+      for (const [id, pointer] of pointers) {
+        if (pointer.orbit && pointer.orbit !== controller.minigame?.thirdPerson) {
+          pointers.delete(id);
+          if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+        }
+      }
       const overview = controller.isOverviewCameraActive();
-      const cursor = overview ? pointers.size ? 'grabbing' : 'grab' : '';
+      const cursor = overview || controller.minigame?.thirdPerson ? pointers.size ? 'grabbing' : 'grab' : '';
       if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
       if (!overview || !heldKeys.size) return;
       let x = 0;

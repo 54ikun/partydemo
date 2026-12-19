@@ -48,10 +48,10 @@ export function createMinigameCoordinator({ now, random, loadingMs, rules = {} }
       const { manifest, simulation } = pool[(board.round - 2) % pool.length];
       try {
         const participants = ids.map((_, id) => id);
-        settle = createMinigameSettlement(participants, manifest.scoring, random);
+        settle = createMinigameSettlement(participants, manifest.scoring, random, manifest.tieBreak);
         runtime = createMinigameRuntime({
           id: manifest.id, players: participants.map(id => ({ id })), seed,
-          durationSec: rules.durationSec ?? manifest.durationSec,
+          durationSec: manifest.timer === 'elimination' ? manifest.durationSec : rules.durationSec ?? manifest.durationSec,
         }, simulation, SERVER_MAX_STEPS);
       } catch (error) {
         console.error('[minigames] 模拟初始化失败', error);

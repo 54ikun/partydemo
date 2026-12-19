@@ -32,6 +32,7 @@ function load(path, deps, window) {
   return exports;
 }
 const kit = load('kit/simulation.ts', { '../../domain/minigame-simulation.mjs': simulation });
+const { ThirdPersonCamera } = load('kit/thirdPerson.ts', { three: THREE });
 function fixture(factory, ready = Promise.resolve()) {
   const window = new EventTarget();
   const released = [], results = [], errors = [];
@@ -104,6 +105,61 @@ test('逐帧输入两次，客户端表现消耗额外随机数不影响关键�
       return structuredClone({ frames, results, events });
     };
     assert.deepEqual(await run(0), await run(7));
+});
+
+test('个人视角：手动环视保留世界朝向，转弯后输入跟随镜头，复位和重开不串局', async () => {
+  const { host, start } = fixture(() => ({ thirdPerson: new ThirdPersonCamera(), present() {} }));
+  start();
+  await host.ready();
+  host.beginPlay();
+  const camera = host.thirdPerson;
+  camera.follow(1, 0, 3, -Math.PI / 2);
+  const initial = host.getCameraPose(2);
+  camera.drag(1 / 2.8, .1);
+  assert.ok(host.getCameraPose(2).pos.y > initial.pos.y);
+  assert.ok(Math.abs(camera.movementYaw + Math.PI / 2) < 1e-9);
+  const yaw = camera.yaw;
+  camera.follow(2, 0, 1, 0);
+  assert.equal(camera.yaw, yaw);
+  assert.equal(camera.movementYaw, yaw);
+  camera.recenter();
+  assert.equal(camera.movementYaw, 0);
+  assert.equal(host.getCameraPose(2).pos.y, initial.pos.y);
+  camera.drag(-1, 1);
+  start();
+  assert.notEqual(host.thirdPerson, camera);
+  assert.equal(host.thirdPerson.yaw, 0);
+  assert.equal(host.getCameraPose(2).pos.y, initial.pos.y);
+  host.dispose();
+  assert.equal(host.thirdPerson, undefined);
+});
+
+test('个人视角：本地和联机按相同角度换算移动，保留摇杆力度、跳跃和四字段协议', async () => {
+  const { LocalMinigameInput } = load('input.ts', {}, new EventTarget());
+  const input = new LocalMinigameInput();
+  input.setActive(true, fixtureManifest);
+  input.setTouchMove(0, -.7);
+  const camera = new ThirdPersonCamera();
+  camera.drag(1 / 2.8, 0);
+  const local = input.read(camera.movementYaw);
+  assert.ok(Math.abs(local.moveX - .7) < 1e-9 && Math.abs(local.moveZ) < 1e-9);
+  input.dispose();
+  const { host, start } = fixture(() => ({ thirdPerson: camera, present() {} }));
+  const sent = [];
+  const state = rules.createMinigame(context);
+  start({ authority: () => state, sendInput: frame => sent.push(frame) });
+  await host.ready();
+  host.update(0, 0);
+  host.setTouchMove(0, -.7);
+  host.setTouchControl('primary', true);
+  host.update(.05, .05);
+  host.update(.05, .1);
+  assert.equal(sent.length, 1);
+  assert.ok(simulation.validIntent(sent[0]));
+  assert.equal(sent[0].moveX, local.moveX);
+  assert.equal(sent[0].moveZ, local.moveZ);
+  assert.equal(sent[0].primary, true);
+  host.dispose();
 });
 
 test('阶段03 帧间短按、连续点按、长按和松开分别按逻辑帧消费，补步不重复', () => {
