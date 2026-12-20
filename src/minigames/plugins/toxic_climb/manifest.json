@@ -1,0 +1,22 @@
+{
+  "id": "toxic_climb",
+  "version": 1,
+  "name": "向上爬",
+  "icon": "↑",
+  "goal": "沿着木板走上货堆，躲开上涨的核废水！",
+  "hint": "沿斜板往上走，朝对手挥拳。",
+  "rules": "碰水就出局。每比一名对手活得久得 1 分，同时出局或时间到仍存活的玩家并列。登顶后也要守住位置！",
+  "practice": {
+    "goal": "沿木板走到第 12 层的救援平台。",
+    "rules": "走上斜板就能升高，小心别从边缘踩空。每到达一个新楼层得 1 分。登顶、碰水或时间到即结束。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 35,
+  "enabled": true,
+  "order": 110,
+  "scoring": "score",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "挥拳" },
+  "actionHints": { "primary": "击退面前的对手" }
+}
