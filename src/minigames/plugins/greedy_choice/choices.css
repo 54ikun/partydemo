@@ -1,0 +1,45 @@
+.gc-panel { position: absolute; inset: 0; pointer-events: none; }
+.gc-turn {
+  position: absolute; top: 28px; right: 34px; display: flex; align-items: center;
+  height: 84px; border: 3px solid #cb975b; border-radius: 8px;
+  background: #241622; color: #ffdf9c; box-shadow: 0 5px #100c17;
+}
+.gc-turn span { font-size: 34px; padding: 0 22px; }
+.gc-turn b {
+  width: 118px; padding: 0; border-left: 2px solid #a87655;
+  font-size: 42px; line-height: 1.25; text-align: center; color: white;
+}
+.gc-turn b.urgent { color: #ff785a; }
+.gc-path, .gc-value { position: absolute; transform: translate(-50%,-50%); }
+.gc-path {
+  border: none; width: max(calc(var(--gc-unit)*3.9),calc(44px / var(--ui-scale)));
+  aspect-ratio: 1; background: transparent; border-radius: 50%; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.gc-value {
+  color: #fff4b7; font-size: 42px; line-height: 1; font-weight: 1000; text-align: center;
+  padding: 5px 12px 8px; background: #231422; border: 3px solid #d99947; border-radius: 8px;
+  box-shadow: 0 4px #130d19;
+}
+.gc-value::before {
+  content: ''; display: inline-block; width: 28px; height: 28px; margin-right: 9px; border-radius: 50%;
+  background: #ffcd33; border: 4px solid #fff486; box-shadow: inset 0 0 0 4px #d87c15;
+}
+.mg-overlay[data-game="greedy_choice"] .mg-scores { inset-inline: 26px; }
+@container (orientation: landscape) {
+  .mg-overlay[data-game="greedy_choice"] .mg-scores { gap: 10px; bottom: 25px; }
+  .mg-overlay[data-game="greedy_choice"] .mg-player {
+    grid-template-columns: 58px minmax(0,1fr); grid-template-rows: 35px 44px;
+    padding: 7px 9px; column-gap: 9px; justify-items: start;
+  }
+  .mg-overlay[data-game="greedy_choice"] .mg-face { grid-row: 1/3; width: 58px; height: 58px; }
+}
+.mg-overlay[data-game="greedy_choice"] .mg-solo-label { display: none; }
+@container (orientation: portrait) {
+  .mg-overlay[data-game="greedy_choice"] .pp-mg-hud .mg-tools strong,
+  .mg-overlay[data-game="greedy_choice"] .pp-mg-hud .mg-tools span { display: none; }
+  .gc-turn { top: 44px; }
+}
+@container (max-width: 1600px) and (orientation: landscape) {
+  .mg-overlay[data-game="greedy_choice"] .pp-mg-hud .mg-tools strong { display: none; }
+}

@@ -16,6 +16,7 @@ const face = (p: PlayerState) => `<span class="mg-face" style="--player:${p.colo
 const name = (p: PlayerState) => `<span class="mg-name" title="${esc(p.name)}">${esc(p.name)}</span>`;
 
 function controls(m: MinigameManifest) {
+  if (m.id === 'greedy_choice') return '<div><kbd>点箭头</kbd><b>选择路线</b></div>';
   const rows: string[] = [];
   if (m.inputLayout !== 'action') rows.push('<div><kbd>左摇杆</kbd><b>移动</b></div>');
   const left = leftAction(m);
@@ -83,6 +84,7 @@ export class MinigameOverlay {
       this.key = key;
       this.root.hidden = false;
       this.root.dataset.phase = s.phase;
+      this.root.dataset.game = m.id;
       this.cells.clear();
       this.pad.hide();
       const players = this.controller.getPlayers();
@@ -96,12 +98,13 @@ export class MinigameOverlay {
       else if (s.phase === 'minigame_result' && practice) this.practiceResult(s, m, players[0], home);
       else if (s.phase === 'minigame_result') this.results(s,m,players);
       else {
+        const choices = this.controller.minigame.choicePanel;
         const recenter = this.controller.minigame.thirdPerson
           ? `<div class="mg-tools mg-orbit-tools"><button id="btn-minigame-recenter" title="恢复跟随视角" aria-label="恢复跟随视角">${icon(Focus)}</button></div>` : '';
         this.root.innerHTML = `<div class="pp-mg-hud${m.timer === 'elimination' ? ' mg-elimination' : ''}">
           <div class="mg-tools">${home}${select}${restart}${settings}<strong>${esc(m.name)}</strong>
             ${practice ? `<span class="mg-solo-label">${icon(Gamepad2)}单人练习</span>` : `<span>${icon(Users)}<b></b></span>`}</div>
-          ${m.timer === 'elimination' ? '' : '<div class="mg-clock" role="timer" aria-label="剩余秒数"><b></b></div>'}
+          ${m.timer === 'elimination' || choices ? '' : '<div class="mg-clock" role="timer" aria-label="剩余秒数"><b></b></div>'}
           ${recenter}
           <div class="mg-scores ${players.length > 5 ? 'compact' : ''}" aria-label="玩家得分">
             ${players.map(p => `<div class="mg-player ${p.isHuman ? 'self' : ''}" data-player="${p.id}" style="--player:${p.colorHex}">
@@ -112,7 +115,8 @@ export class MinigameOverlay {
         for (const row of this.root.querySelectorAll<HTMLElement>('[data-player]')) {
           this.cells.set(Number(row.dataset.player), { row, score: row.querySelector('strong')!, pop: row.querySelector('em')! });
         }
-        this.pad.show(m,this.controller.minigame);
+        if (choices) this.root.append(choices.element);
+        else this.pad.show(m,this.controller.minigame);
       }
       for (const img of this.root.querySelectorAll<HTMLImageElement>('[data-face]')) {
         const p = players.find(p => p.id === Number(img.dataset.face))!;
@@ -135,7 +139,7 @@ export class MinigameOverlay {
       const cell = this.cells.get(p.id)!;
       const value = m.scoring === 'score' ? String(p.score) : p.alive ? '存活' : '出局';
       if (cell.score.textContent !== value) {
-        if (m.scoring === 'score' && p.score > Number(cell.score.textContent)) {
+        if (m.scoring === 'score' && m.id !== 'territory_war' && p.score > Number(cell.score.textContent)) {
           cell.pop.textContent = `+${p.score - Number(cell.score.textContent)}`;
           cell.pop.animate([{opacity:1,transform:'translateY(0) scale(.85)'}, {opacity:1,transform:'translateY(-25px) scale(1.2)'},
             {opacity:0,transform:'translateY(-74px)'}],{ duration:750, easing:'ease-out' });

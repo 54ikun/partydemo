@@ -1,0 +1,20 @@
+{
+  "id": "territory_war",
+  "version": 1,
+  "name": "地盘战争",
+  "icon": "占",
+  "goal": "跑过方格涂上自己的颜色，夺下最多地盘！",
+  "hint": "跑过地板占领方格，还能覆盖对手的颜色。",
+  "rules": "每个自己的色块算 1 分。抢走对手的格子，你加 1 分，对方扣 1 分。时间结束时，按保有的格子数排名。",
+  "practice": {
+    "goal": "30 秒内，尽量让更多方格染上你的颜色！",
+    "rules": "跑过一个新格子得 1 分，重复经过自己的色块不会加分。试着规划一条少走回头路的路线。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 30,
+  "enabled": true,
+  "order": 70,
+  "scoring": "score",
+  "inputLayout": "move"
+}

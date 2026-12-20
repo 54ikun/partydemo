@@ -1,0 +1,22 @@
+{
+  "id": "laser_jump",
+  "version": 1,
+  "name": "激光跳跃",
+  "icon": "光",
+  "goal": "跳过扫来的激光，活到最后！",
+  "hint": "看准墙上的预警，跑动跳过激光。",
+  "rules": "激光从不同方向接连扫过，间隔越来越短。看准预警，边跑边跳，找准落脚点。碰到就出局，坚持越久排名越高。",
+  "practice": {
+    "goal": "独自躲开激光，挑战生存 60 秒！",
+    "rules": "每束激光都有独立预警，速度不变，发射越来越密。移动到激光之间的空隙落地。碰到任意一束，练习结束。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 60,
+  "enabled": true,
+  "order": 80,
+  "scoring": "survival",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃" },
+  "actionHints": { "primary": "跃过激光，落地后可再跳" }
+}

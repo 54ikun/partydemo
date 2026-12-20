@@ -228,6 +228,10 @@
 .compact .mg-player { grid-template-columns: minmax(0,1fr); grid-template-rows: 64px 34px 43px; justify-items:center; padding: 7px; }
 .compact .mg-face { width: 62px; height: 62px; grid-row: 1; }
 @media (orientation: landscape) {
+  .mg-overlay:is([data-game="territory_war"],[data-game="laser_jump"]) .mg-scores {
+    left: max(12%, calc((clamp(108px, 31vmin, 142px) + max(22px, env(safe-area-inset-left)) + 12px) / var(--ui-scale)));
+    gap: 9px;
+  }
   .mg-elimination .mg-scores {
     inset-inline: max(12%, calc((clamp(108px, 31vmin, 142px) + 34px) / var(--ui-scale)));
     gap: 9px;
@@ -270,6 +274,7 @@
   .mg-ready h2 { font-size: 34px; }
   .mg-scores { inset-inline: 20px; gap: 10px; }
   .mg-elimination .mg-scores { top: 176px; bottom: auto; }
+  .mg-overlay:is([data-game="territory_war"],[data-game="laser_jump"]) .mg-scores { top: 196px; bottom: auto; }
   .mg-scores .mg-player { grid-template-columns: minmax(0,1fr); grid-template-rows: 64px 36px 52px; justify-items: center; padding: 7px; }
   .mg-scores .mg-face { grid-row: 1; width: 64px; height: 64px; }
   .mg-scores .mg-name { font-size: 29px; }

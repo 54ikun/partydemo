@@ -1,0 +1,13 @@
+{
+  "radius": 8.4,
+  "playerRadius": 0.43,
+  "wallInset": 0.64,
+  "beamHeight": 0.38,
+  "beamRadius": 0.075,
+  "speed": 7,
+  "warningTicks": 48,
+  "stageTicks": 600,
+  "gapTicks": [[33, 41], [24, 32], [21, 29], [19, 27], [16, 22], [14, 20]],
+  "colors": ["#ff3057", "#28efff", "#ffaf20", "#9fff31", "#ff46ea", "#9067ff"],
+  "finaleTicks": 24
+}

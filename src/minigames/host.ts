@@ -96,6 +96,7 @@ export class MinigameHost {
   }
   public get prepared(): boolean { return this.phase === 'intro'; }
   public get thirdPerson() { return this.session?.thirdPerson; }
+  public get choicePanel() { return this.session && 'choicePanel' in this.session ? this.session.choicePanel : undefined; }
 
   public getPlayerScores() {
     return this.players.map(({ id }) => ({ id, score: this.scores.get(id) ?? 0, alive: !this.eliminatedAt.has(id) }));
@@ -285,7 +286,9 @@ export class MinigameHost {
           this.inputBudget += step;
           if (this.inputBudget >= 0.1) {
             this.inputBudget %= 0.1;
-            this.options.sendInput?.(this.input.readNetwork(this.thirdPerson?.movementYaw));
+            const intent = this.input.readNetwork(this.thirdPerson?.movementYaw);
+            if (this.choicePanel) Object.assign(intent, this.choicePanel.direction);
+            this.options.sendInput?.(intent);
           }
         } else if (phase === 'result' && this.phase !== 'result') {
           this.phase = 'result';
@@ -344,6 +347,7 @@ export class MinigameHost {
 
   private readonly sampleInput = () => {
     const local = this.input.read(this.thirdPerson?.movementYaw);
+    if (this.choicePanel) Object.assign(local, this.choicePanel.direction);
     for (const p of this.players) if (p.control === 'local') this.intents.set(p.id, local);
     return this.intents;
   };

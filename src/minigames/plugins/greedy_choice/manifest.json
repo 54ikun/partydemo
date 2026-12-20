@@ -1,0 +1,20 @@
+{
+  "id": "greedy_choice",
+  "version": 1,
+  "name": "贪婪选择",
+  "icon": "金",
+  "goal": "独占一座金台，五轮累计金币最多者胜！",
+  "hint": "点箭头选路，独占得金币，撞路就炸飞。",
+  "rules": "每轮四座平台有金币。红箭头只对自己可见，倒计时结束前可改选。走同一条路的人都会被炸飞，本轮不得分。没选则留在中心。",
+  "practice": {
+    "goal": "独自挑战五轮，尽量多拿金币！",
+    "rules": "点绿色箭头选路，选中后变红，倒计时内可改选。每轮有四座平台放着金币，抵达后全部收取。未选路不得分。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 70,
+  "enabled": true,
+  "order": 90,
+  "scoring": "score",
+  "inputLayout": "move"
+}

@@ -144,6 +144,11 @@ export interface MinigameSession extends SessionHooks {
 }
 
 export interface MinigamePresentation<Arena extends object = object> extends SessionHooks {
+  /** Scene-aligned choices replace the pad and clock, using only the existing movement channels. */
+  readonly choicePanel?: {
+    readonly element: HTMLElement;
+    readonly direction: Pick<MinigameIntent, 'moveX' | 'moveZ'>;
+  };
   /** 仅播放演示，不推进真实模拟或消费输入。 */
   preview?(dt: number, time: number): void;
   present(dt: number, time: number, frame: MinigameFrame<Arena>): void;
