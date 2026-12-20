@@ -1,0 +1,10 @@
+{
+  "radius": 5.6,
+  "sea": -1.85,
+  "headHeight": 0.58,
+  "headRadius": 0.54,
+  "headHalfLength": 0.76,
+  "bodyRadius": 0.26,
+  "warningSec": 0.43,
+  "splashSec": 0.64
+}

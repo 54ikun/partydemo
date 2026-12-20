@@ -1,0 +1,22 @@
+{
+  "id": "sea_hammer",
+  "version": 1,
+  "name": "海上大摆锤",
+  "icon": "锤",
+  "goal": "跳过旋转的大摆锤，最后留在柱顶！",
+  "hint": "脚下亮起黄圈时，起跳越过锤头。",
+  "rules": "摆锤沿顺时针越转越快。被扫下海就出局，最后留在柱顶的玩家获胜。时间到仍在柱顶的玩家并列第一。",
+  "practice": {
+    "goal": "守住柱顶，坚持 60 秒！",
+    "rules": "摆锤会不断加速。黄圈亮起时跳过锤头，落地后才能再跳。落水或时间到，练习结束。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 60,
+  "enabled": true,
+  "order": 100,
+  "scoring": "survival",
+  "inputLayout": "action",
+  "actions": { "primary": "跳跃" },
+  "actionHints": { "primary": "点按起跳，长按不会连跳" }
+}
