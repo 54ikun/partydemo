@@ -1,0 +1,9 @@
+@media (orientation: landscape) {
+  .mg-overlay[data-game="lava_rise"] .mg-brief {
+    padding-block: 24px 32px;
+  }
+  .mg-overlay[data-game="lava_rise"] .mg-brief h1 { margin-block: 22px 17px; }
+  .mg-overlay[data-game="lava_rise"] .mg-actions { margin-block: 27px; padding-block: 13px; }
+  .mg-overlay[data-game="lava_rise"] .mg-actions > div { min-height: 79px; }
+  .mg-overlay[data-game="lava_rise"] .mg-brief .mg-go { margin-top: 32px; }
+}

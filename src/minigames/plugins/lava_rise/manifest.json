@@ -1,0 +1,22 @@
+{
+  "id": "lava_rise",
+  "version": 1,
+  "name": "熔岩升腾",
+  "icon": "炎",
+  "goal": "爬上杂物堆，逃离熔岩！掉进岩浆即出局。",
+  "hint": "踩着箱子、书本和油桶往上跳，贴近边缘自动抓边。",
+  "rules": "活到最后获胜，超时比站立高度。4、6、8 人开局两秒内连按两次出拳可投票组队，真人过半通过。同色菱标免伤，按最高存活队员决胜。",
+  "practice": {
+    "goal": "逃离熔岩！掉进岩浆即出局。",
+    "rules": "踩着杂物往上爬，贴近边缘自动抓边。按最高落脚点计分，每两米 1 分。登顶后继续坚持，落浆或时间到才结束。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 30,
+  "enabled": true,
+  "order": 130,
+  "scoring": "score",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃", "secondary": "出拳" },
+  "actionHints": { "primary": "靠近台沿自动抓边", "secondary": "击退面前的对手" }
+}
