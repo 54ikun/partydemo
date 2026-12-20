@@ -194,6 +194,11 @@
 .mg-results .pp-result-item { font-size: 25px; gap: 6px; }
 .mg-results .pp-result-item .pp-item-art { width: 50px; height: 50px; }
 .mg-practice-result section { width: min(900px,94%); padding-block: 56px 68px; }
+.mg-ai-result section { padding-block: 26px 32px; }
+.mg-ai-result .pp-result-table { margin-block: 18px 26px; }
+.mg-ai-result .pp-result-row { grid-template-columns: 72px 62px minmax(0,1fr) 155px; min-height: 74px; }
+.mg-ai-result .pp-result-row.self { box-shadow: inset 5px 0 #7ff1cd; background-color: #4de9bb1c; }
+.mg-ai-result .pp-result-row.self .mg-name { color: #99ffdc; }
 .mg-practice-stats, .mg-practice-actions, .mg-practice-stats > span:last-child, .mg-practice-actions button {
   display: flex;
   align-items: center;

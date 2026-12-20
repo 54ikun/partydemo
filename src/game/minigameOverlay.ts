@@ -14,6 +14,10 @@ type Snapshot = ReturnType<BoardController['getSnapshot']>;
 const icon = (node: IconNode) => createElement(node, { 'aria-hidden': 'true', 'stroke-width': 2.6 }).outerHTML;
 const face = (p: PlayerState) => `<span class="mg-face" style="--player:${p.colorHex}"><img data-face="${p.id}" alt="" draggable="false"></span>`;
 const name = (p: PlayerState) => `<span class="mg-name" title="${esc(p.name)}">${esc(p.name)}</span>`;
+const practiceActions = () => `<div class="mg-practice-actions">
+  <button id="btn-practice-select">${icon(LayoutGrid)} 选择小游戏</button>
+  <button class="mg-go" id="btn-minigame-continue">${icon(RotateCcw)} 再来一次</button>
+</div>`;
 
 function controls(m: MinigameManifest) {
   if (m.id === 'greedy_choice') return '<div><kbd>点箭头</kbd><b>选择路线</b></div>';
@@ -95,15 +99,15 @@ export class MinigameOverlay {
       const select = practice ? `<button id="btn-practice-select" title="选择小游戏" aria-label="选择小游戏">${icon(LayoutGrid)}</button>` : '';
       const restart = practice ? `<button id="btn-practice-restart" title="重新练习" aria-label="重新练习">${icon(RotateCcw)}</button>` : '';
       if (s.phase === 'minigame_intro') this.intro(s,m,players,select + home);
-      else if (s.phase === 'minigame_result' && practice) this.practiceResult(s, m, players[0], home);
-      else if (s.phase === 'minigame_result') this.results(s,m,players);
+      else if (s.phase === 'minigame_result' && practice && players.length === 1) this.practiceResult(s, m, players[0], home);
+      else if (s.phase === 'minigame_result') this.results(s,m,players,home);
       else {
         const choices = this.controller.minigame.choicePanel;
         const recenter = this.controller.minigame.thirdPerson
           ? `<div class="mg-tools mg-orbit-tools"><button id="btn-minigame-recenter" title="恢复跟随视角" aria-label="恢复跟随视角">${icon(Focus)}</button></div>` : '';
         this.root.innerHTML = `<div class="pp-mg-hud${m.timer === 'elimination' ? ' mg-elimination' : ''}">
           <div class="mg-tools">${home}${select}${restart}${settings}<strong>${esc(m.name)}</strong>
-            ${practice ? `<span class="mg-solo-label">${icon(Gamepad2)}单人练习</span>` : `<span>${icon(Users)}<b></b></span>`}</div>
+          ${practice && players.length === 1 ? `<span class="mg-solo-label">${icon(Gamepad2)}单人练习</span>` : `<span>${icon(Users)}<b></b></span>`}</div>
           ${m.timer === 'elimination' || choices ? '' : '<div class="mg-clock" role="timer" aria-label="剩余秒数"><b></b></div>'}
           ${recenter}
           <div class="mg-scores ${players.length > 5 ? 'compact' : ''}" aria-label="玩家得分">
@@ -152,11 +156,12 @@ export class MinigameOverlay {
 
   private intro(s: Snapshot, m: MinigameManifest, players: PlayerState[], home: string) {
     const practice = s.matchMode === 'practice';
-    const brief = practice && m.practice ? m.practice : m;
+    const brief = practice && players.length === 1 && m.practice ? m.practice : m;
     const ready = s.minigameReadyIds;
     const waiting = !practice && ready.includes(s.humanPlayerId);
     const label = !s.minigamePrepared ? '载入场地中' : practice ? '开始练习' : ready.length === players.length ? '即将开始' : waiting ? '等待其他玩家' : '准备就绪';
-    const round = practice ? '单人练习' : s.matchMode === 'mini' ? `第 ${s.round} / ${s.maxRounds} 局` : '回合小游戏';
+    const practiceLabel = players.length === 1 ? '单人练习' : `练习 · ${players.length - 1} AI`;
+    const round = practice ? practiceLabel : s.matchMode === 'mini' ? `第 ${s.round} / ${s.maxRounds} 局` : '回合小游戏';
     this.root.innerHTML = `<div class="mg-intro">
       <section class="mg-brief">
         <div class="mg-round">${icon(Gamepad2)} ${round}<span>${icon(Clock3)} ${m.timer === 'elimination' ? '生存战' : s.minigameDuration + ' 秒'}</span></div>
@@ -185,14 +190,12 @@ export class MinigameOverlay {
           ${result.score === undefined ? '' : `<strong>${result.score} 分</strong>`}
           ${m.timer === 'elimination' ? '' : `<span>${icon(Clock3)} ${result.survivedSec} 秒</span>`}
         </div>
-        <div class="mg-practice-actions">
-          <button id="btn-practice-select">${icon(LayoutGrid)} 选择小游戏</button>
-          <button class="mg-go" id="btn-minigame-continue">${icon(RotateCcw)} 再来一次</button>
-        </div>
+        ${practiceActions()}
       </section></div>`;
   }
 
-  private results(s: Snapshot, m: MinigameManifest, players: PlayerState[]) {
+  private results(s: Snapshot, m: MinigameManifest, players: PlayerState[], home: string) {
+    const practice = s.matchMode === 'practice';
     const mini = s.matchMode === 'mini';
     const end = mini ? s.minigamesCompleted >= s.minigameLimit : s.round >= s.maxRounds;
     const next = end ? '进入颁奖' : mini ? '下一局' : '返回棋盘';
@@ -201,11 +204,20 @@ export class MinigameOverlay {
       const item = r.itemAwarded;
       const result = m.timer === 'elimination' ? (r.eliminated ? '出局' : '胜出')
         : r.score === undefined ? `${r.survivedSec} 秒` : `${r.score} 分`;
-      return `<div class="pp-result-row ${r.rank === 1 ? 'winner' : ''}">
+      return `<div class="pp-result-row ${r.rank === 1 ? 'winner' : ''} ${practice && p.isHuman ? 'self' : ''}">
         <b>#${r.rank}</b>${face(p)}${name(p)}<strong>${result}</strong>
-        <span class="mg-keys">${icon(KeyRound)} +${r.keysAwarded}</span>
-        <span class="pp-result-item">${item ? `<img class="pp-item-art" src="${import.meta.env.BASE_URL}assets/items/${item}.png" alt="">${esc(ITEMS_CATALOG[item].name)}` : '无道具'}</span></div>`;
+        ${practice ? '' : `<span class="mg-keys">${icon(KeyRound)} +${r.keysAwarded}</span>
+        <span class="pp-result-item">${item ? `<img class="pp-item-art" src="${import.meta.env.BASE_URL}assets/items/${item}.png" alt="">${esc(ITEMS_CATALOG[item].name)}` : '无道具'}</span>`}</div>`;
     }).join('');
+    if (practice) {
+      const mine = s.minigameStandings.find(r => r.playerId === s.humanPlayerId)!;
+      this.root.innerHTML = `<div class="mg-results mg-practice-result mg-ai-result">
+        <div class="mg-tools">${home}</div><section>
+          <h2>${icon(Gamepad2)} 练习成绩</h2><p>${esc(m.name)} · 你的排名：第 ${mine.rank} 名</p>
+          <div class="pp-result-table">${rows}</div>${practiceActions()}
+        </section></div>`;
+      return;
+    }
     this.root.innerHTML = `<div class="mg-results"><section>
       <h2>${icon(Trophy)} 本局战果与奖励</h2>
       ${mini || end ? '' : '<p>下一轮按下表顺序行动</p>'}

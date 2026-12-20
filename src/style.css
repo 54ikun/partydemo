@@ -1827,6 +1827,30 @@ html, body {
   color: #fcf8ef;
 }
 .pp-practice-head button { width: 56px; height: 56px; font-size: 30px; }
+.pp-practice-ai {
+  display: grid;
+  grid-template-columns: auto repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+  color: #d6f7ed;
+  font: 750 24px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.pp-practice-ai b { display: flex; align-items: center; gap: 7px; padding-right: 8px; font-size: 21px; }
+.pp-practice-ai b svg { color: #9ef0d3; font-size: 29px; }
+.pp-practice-ai label { position: relative; height: 54px; }
+.pp-practice-ai input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.pp-practice-ai span {
+  display: grid; place-items: center; height: 100%; box-sizing: border-box;
+  background: #1b3044; border: 2px solid #557180; border-radius: 8px;
+}
+.pp-practice-ai input:hover + span { border-color: #a4ffe2; }
+.pp-practice-ai input:checked + span { background: #ffda6d; border-color: #ffebad; color: #251c32; }
+.pp-practice-ai input:focus-visible + span { outline: 4px solid #9ef0d3; outline-offset: 1px; }
+.touch-controls .pp-practice-ai { font-size: 42px; }
+.touch-controls .pp-practice-ai b { font-size: 32px; }
+.touch-controls .pp-practice-ai b svg { display: none; }
+.touch-controls .pp-practice-ai label { height: 98px; }
 .pp-practice-games {
   display: grid;
   grid-template-columns: minmax(0,1fr);

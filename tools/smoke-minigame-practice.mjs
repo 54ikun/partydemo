@@ -52,6 +52,59 @@ try {
   await shot('home');
   await portraitShot('home');
   await click('#btn-menu-practice');
+  const ai = n => `input[name="practice-ai"][value="${n}"]`;
+  assert.ok(await page.locator(ai(0)).isChecked());
+  if (process.argv.includes('--ai')) {
+    const roulette = '[data-practice-game="russian_roulette"]';
+    for (const count of [7,1]) {
+      await click(ai(count));
+      assert.equal(await page.locator('.pp-practice-head output').innerText(), `共 ${count+1} 人`);
+      await page.locator(roulette).scrollIntoViewIfNeeded();
+      await page.locator(`${roulette} img`).evaluate(img=>img.decode());
+      await shot(`ai-${count}-select`);
+      if (count===7) await portraitShot('ai-select');
+      await click(roulette); await prepared();
+      const start = await game();
+      assert.equal(start.matchMode,'practice');
+      assert.equal(start.players.length,count+1);
+      assert.equal(start.players.filter(p=>p.isHuman).length,1);
+      assert.equal(start.lobby.occupied,0);
+      assert.equal(start.boardInitialized,false);
+      assert.match(await page.locator('.mg-goal').innerText(),/同台全员出局/);
+      await shot(`ai-${count}-intro`);
+      await click('#btn-minigame-start'); await play();
+      const a = await sample();
+      await page.waitForFunction(()=>window.__GAME_PROBE__.snapshot().game.minigameTimeLeft>3);
+      await until(3);
+      const b = await sample();
+      assert.ok(a.data.filter((v,i)=>Math.abs(v-b.data[i])>15).length>80);
+      await shot(`ai-${count}-play`);
+      if (count===7) {
+        await click('#btn-practice-restart'); await play();
+      } else {
+        await page.locator('.mg-ai-result').waitFor({timeout:60000});
+        const end = await game();
+        const mine = end.minigameStandings.find(r=>r.playerId===end.humanPlayerId);
+        assert.equal(await page.locator('.pp-result-row.self b').innerText(),`#${mine.rank}`);
+        assert.equal(await page.locator('.pp-result-row').count(),2);
+        assert.equal(await page.locator('.mg-keys,.pp-result-item').count(),0);
+        assert.ok(end.minigameStandings.every(r=>r.keysAwarded===0 && r.itemAwarded===null));
+        assert.equal(end.minigamesCompleted,0);
+        await shot('ai-result');
+        await click('#btn-minigame-continue'); await play();
+      }
+      assert.equal((await game()).minigameAliveCount,count+1);
+      await click('#btn-practice-select');
+      assert.ok(await page.locator(ai(count)).isChecked());
+    }
+    await click(ai(0));
+    await click(roulette); await prepared();
+    assert.equal((await game()).players.length,1);
+    assert.match(await page.locator('.mg-goal').innerText(),/连续三轮/);
+    await click('#btn-practice-select');
+    assert.equal(await save(),before);
+    console.log('AI practice: 7 → 1 → 0, live simulation, replay, rankings and solo rules verified');
+  }
   const entry = '[data-practice-game="spike_jump"]';
   await page.locator(`${entry} img`).evaluate(img => img.decode());
   await shot('select');

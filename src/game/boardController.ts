@@ -37,6 +37,7 @@ import {
 } from './config';
 import type { MinigameHost } from '../minigames/host';
 import { getLoadedMinigame, listMinigames, listPracticeGames, preloadMinigames } from '../minigames/registry';
+import { supportsPlayers } from '../domain/minigame-manifest.mjs';
 import type { MinigameManifest } from '../minigames/sdk';
 import { DICE_JUMP_BLEND, type CharacterMotion } from './characterMotions';
 import { sound } from './sound';
@@ -738,7 +739,7 @@ export class BoardController {
   private routeChoices: BoardRouteChoice[] = [];
 
   private minigameStandings: MinigameStanding[] = [];
-  private practice: { game: MinigameManifest; players: [PlayerState]; standings: MinigameStanding[] } | null = null;
+  private practice: { game: MinigameManifest; players: PlayerState[]; standings: MinigameStanding[] } | null = null;
   private nextMinigameIdx = 0;
   private localMinigameGeneration = 0;
   private startWhenReady = false;
@@ -1269,19 +1270,26 @@ export class BoardController {
     return 2 * this.camera.position.distanceTo(this.cameraLook) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / height;
   }
 
-  public launchPractice(id: string, profile: { name: string; look: PartyLook }): void {
+  public launchPractice(id: string, profile: { name: string; look: PartyLook }, aiCount = 0): void {
     if (this.phase !== 'title' || this.menuView !== 'practice' || this.authoritativeBoard) return;
     const game = listPracticeGames().find(m => m.id === id);
     if (!game) { this.emitToast('这款小游戏暂不能练习', 'danger'); return; }
-    const colorHex = COLORS[profile.look.color];
-    const player: PlayerState = {
-      id: 0, isHuman: true, name: profile.name, partyLook: profile.look,
-      colorHex, colorNum: parseInt(colorHex.slice(1), 16), accentHex: colorHex,
-      hp: GAME_CONFIG.maxHp, maxHp: GAME_CONFIG.maxHp, keys: 0, goblets: 0, items: [],
-      nodeId: 0, isSideSlot: false, hasCactus: false, nukeTurns: 0,
-      telemetry: { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0 },
-    };
-    this.practice = { game, players: [player], standings: [] };
+    if (aiCount !== 0 && !supportsPlayers(game, aiCount + 1)) {
+      this.emitToast(`本游戏可单人练习，或添加 ${game.minPlayers - 1} 至 ${game.maxPlayers - 1} 个 AI`, 'danger');
+      return;
+    }
+    const players = Array.from({ length: aiCount + 1 }, (_, slot): PlayerState => {
+      const look = slot === 0 ? profile.look : normalizeLook({}, profile.look.color + slot);
+      const colorHex = COLORS[look.color];
+      return {
+        id: slot, isHuman: slot === 0, name: slot === 0 ? profile.name : `AI ${slot}`, partyLook: look,
+        colorHex, colorNum: parseInt(colorHex.slice(1), 16), accentHex: colorHex,
+        hp: GAME_CONFIG.maxHp, maxHp: GAME_CONFIG.maxHp, keys: 0, goblets: 0, items: [],
+        nodeId: 0, isSideSlot: false, hasCactus: false, nukeTurns: 0,
+        telemetry: { keysGained: 0, keysLost: 0, damageDealt: 0, damageReceived: 0, minigamesWon: 0, minigamesLost: 0 },
+      };
+    });
+    this.practice = { game, players, standings: [] };
     sound.click();
     void this.preparePractice(id);
   }
@@ -2119,7 +2127,12 @@ export class BoardController {
           return;
         }
         if (result) this.handleMinigameComplete(result);
-      }, { practice: !!practice, durationSec: !practice && !this.lobbyMatch && this.preset.id === 'quick' ? 5.8 : undefined, onError: failed });
+      }, {
+        // The simulation's practice flag selects solo rules. AI practice still skips board settlement above.
+        practice: !!practice && players.length === 1,
+        durationSec: !practice && !this.lobbyMatch && this.preset.id === 'quick' ? 5.8 : undefined,
+        onError: failed,
+      });
       if (practice) this.updateCamera(0, true);
       this.notify();
       await this.minigame.ready();

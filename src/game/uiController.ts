@@ -1,5 +1,5 @@
 import { Vector3, type Camera } from 'three';
-import { ArrowLeft, ChevronRight, CirclePlay, Clock3, Gamepad2, UserRound, createElement, type IconNode } from 'lucide';
+import { ArrowLeft, Bot, ChevronRight, CirclePlay, Clock3, Gamepad2, Users, createElement, type IconNode } from 'lucide';
 import { listPracticeGames, practiceCover } from '../minigames/registry';
 import type { LobbyCharacterImages } from './lobbyCharacterImages';
 import { ORIGINAL_CHARACTER_IDS } from '../../ds/lobby-rules.mjs';
@@ -52,6 +52,7 @@ export class UiController {
   private readonly controller: BoardController;
   private readonly onlineParty: OnlinePartySystem;
   private readonly partyLobby: PartyLobby;
+  private practiceAiCount = 0;
   private readonly hudLayer: HTMLDivElement;
   private readonly panelLayer: HTMLDivElement;
   private readonly modalLayer: HTMLDivElement;
@@ -476,8 +477,15 @@ export class UiController {
       this.bindHomeMenuEvents();
     } else if (view === 'practice') {
       this.titleOverlay.querySelector('#btn-menu-back')?.addEventListener('click', () => this.controller.setMenuView('home'));
+      const total = this.titleOverlay.querySelector('output')!;
+      this.titleOverlay.querySelector('.pp-practice-ai')?.addEventListener('change', event => {
+        if (!(event.target instanceof HTMLInputElement)) return;
+        this.practiceAiCount = Number(event.target.value);
+        total.textContent = this.practiceSizeLabel();
+        sound.click();
+      });
       for (const entry of this.titleOverlay.querySelectorAll<HTMLButtonElement>('[data-practice-game]')) {
-        entry.addEventListener('click', () => this.controller.launchPractice(entry.dataset.practiceGame!, this.partyLobby.getLocalProfile()));
+        entry.addEventListener('click', () => this.controller.launchPractice(entry.dataset.practiceGame!, this.partyLobby.getLocalProfile(), this.practiceAiCount));
       }
     } else if (view === 'singleplayer') {
       this.bindSingleplayerEvents();
@@ -528,7 +536,7 @@ export class UiController {
 
         <button id="btn-menu-practice" class="pp-nav-btn practice" aria-label="小游戏练习">
           <span class="pp-nav-icon">${menuIcon(Gamepad2)}</span>
-          <span class="pp-nav-copy"><b>小游戏练习</b><small>单人挑战 · 自选小游戏</small></span>
+          <span class="pp-nav-copy"><b>小游戏练习</b><small>单人挑战 · AI 陪练</small></span>
           <span class="pp-nav-arrow">${menuIcon(ChevronRight)}</span>
         </button>
 
@@ -579,11 +587,21 @@ export class UiController {
     });
   }
 
+  private practiceSizeLabel(): string {
+    return this.practiceAiCount ? `共 ${this.practiceAiCount + 1} 人` : '单人';
+  }
+
   private buildPracticeMenuHtml(): string {
     const games = listPracticeGames();
     return `<div class="pp-practice-head">
         <button id="btn-menu-back" title="返回主页" aria-label="返回主页">${menuIcon(ArrowLeft)}</button>
-        <h2>小游戏练习</h2><span>${menuIcon(UserRound)}单人</span>
+        <h2>小游戏练习</h2><span>${menuIcon(Users)}<output>${this.practiceSizeLabel()}</output></span>
+      </div>
+      <div class="pp-practice-ai" role="radiogroup" aria-label="AI 人数">
+        <b>${menuIcon(Bot)} AI 人数</b>
+        ${Array.from({ length: 8 }, (_, n) => `<label>
+          <input type="radio" name="practice-ai" value="${n}" ${n === this.practiceAiCount ? 'checked' : ''}>
+          <span>${n}</span></label>`).join('')}
       </div>
       <div class="pp-practice-games" role="group" aria-label="选择小游戏">
         ${games.map(game => {

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
 import * as manifestRules from '../src/domain/minigame-manifest.mjs';
+import { COLORS, normalizeLook } from '../src/domain/lobby-rules.mjs';
 import { createMinigameSettlement } from '../src/domain/minigame-rewards.mjs';
 
 const deferred = () => {
@@ -80,6 +81,50 @@ test('单人练习只加载选择项；旧加载、重复开局和旧结算不�
   assert.equal(controller.getPlayers(), boardPlayers);
   assert.equal(controller.nextMinigameIdx, 5);
   assert.deepEqual(controller.turnOrder, [1, 0]);
+});
+
+test('AI 练习校验人数、复用多人玩法，重开保留队伍且不结算棋盘', async () => {
+  const {controller, starts, preload, ready} = setup({
+    COLORS, normalizeLook, supportsPlayers: manifestRules.supportsPlayers,
+    GAME_CONFIG: {maxHp:30}, sound: {click() {}, chestFanfare() {}},
+    listPracticeGames: () => [{id:'chosen',minPlayers:2,maxPlayers:8},{id:'limited',minPlayers:3,maxPlayers:4}],
+    getLoadedMinigame: () => true, withLoadDeadline: task => task,
+    createMinigameSettlement: assert.fail, saveCheckpoint: assert.fail,
+  });
+  const board = [{id:0,keys:12}];
+  Object.assign(controller, {
+    phase:'title', menuView:'practice', authoritativeBoard:null, onlineMinigame:null,
+    localMinigameGeneration:0, nextMinigameIdx:2, players:board, turnOrder:[0],
+    boardVisuals:null, rigs:new Map(), previewAnchor:{}, lobbyMatch:{},
+    updateCamera() {}, prepareEnvironment() {}, emitToast() {},
+  });
+  Object.assign(controller.minigameEngine,{beginPlay:()=>true,stopAndHide() {}});
+  const profile = {name:'练习选手',look:normalizeLook({color:6})};
+  for (const count of [-1, .5, 8, NaN, 1, 4]) {
+    controller.launchPractice('limited',profile,count);
+    assert.equal(controller.phase,'title');
+  }
+  preload.resolve(); ready.resolve();
+  for (const count of [1, 3, 7, 0]) {
+    controller.launchPractice('chosen',profile,count); await flush();
+    const [,players,finish,options] = starts.at(-1);
+    assert.equal(options.practice,count===0);
+    assert.equal(players.length,count+1);
+    assert.equal(players[0].partyLook,profile.look);
+    assert.ok(players.every((p,i)=>p.id===i && p.isHuman===(i===0)));
+    assert.equal(new Set(players.map(p=>p.colorHex)).size,count+1);
+    controller.beginMinigamePlay();
+    const standings = [...players].reverse().map((p,i)=>({playerId:p.id,rank:i+1}));
+    finish(standings);
+    assert.equal(controller.practice.standings,standings);
+    controller.writeCheckpoint();
+    controller.continueAfterMinigame(); await flush();
+    assert.equal(starts.at(-1)[1],players);
+    assert.equal(controller.phase,'minigame_play');
+    controller.returnToMainMenu('practice');
+    assert.equal(controller.getPlayers(),board);
+    assert.equal(controller.nextMinigameIdx,2);
+  }
 });
 
 test('侧视镜头只在小游戏期间生效，回到棋盘后恢复原投影', () => {

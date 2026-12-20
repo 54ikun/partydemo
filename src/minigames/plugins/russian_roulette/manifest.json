@@ -1,0 +1,23 @@
+{
+  "id": "russian_roulette",
+  "version": 4,
+  "name": "俄罗斯轮盘",
+  "icon": "靶",
+  "goal": "锁定后跳台，开枪时同台全员出局！",
+  "hint": "自己起跳，空中也能转向。开枪前别和被锁定的人站在同一座高台上！",
+  "rules": "转枪时不能动。锁定后可自由跑跳，被锁定的人可以追击对手。落到新台才算换台，跳空会回到原台。开枪时红台上的所有人一起出局。",
+  "practice": {
+    "goal": "连续三轮在开枪前跳离红圈高台！",
+    "rules": "锁定后朝另一座高台移动并起跳，空中可以调整方向。落稳才算换台，跳空会回到原台。添加 AI 可练习追踪和躲避。"
+  },
+  "minPlayers": 2,
+  "maxPlayers": 8,
+  "durationSec": 60,
+  "timer": "elimination",
+  "enabled": true,
+  "order": 120,
+  "scoring": "survival",
+  "inputLayout": "move_actions",
+  "actions": { "primary": "跳跃" },
+  "actionHints": { "primary": "点按起跳，空中可转向" }
+}
